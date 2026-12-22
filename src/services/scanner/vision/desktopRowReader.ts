@@ -1,4 +1,5 @@
 import { RasterImage } from '../scannerTypes.ts';
+import { BinaryGlyph, classifyGlyph } from '../../livestock/panelText.ts';
 import {
   BadgeColor,
   BadgeLayout,
@@ -352,6 +353,43 @@ function confidenceFor(distance: number, margin: number, maxDistance: number): n
   return Math.max(0, Math.min(100, Math.round(40 + shape * 45 + separation * 15)));
 }
 
+/** The ink of a slot's mask, cut to its bounding box. */
+function trimGlyph(mask: Uint8Array, width: number, height: number): BinaryGlyph | null {
+  let x0 = width;
+  let x1 = -1;
+  let y0 = height;
+  let y1 = -1;
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      if (!mask[y * width + x]) continue;
+      if (x < x0) x0 = x;
+      if (x > x1) x1 = x;
+      if (y < y0) y0 = y;
+      if (y > y1) y1 = y;
+    }
+  }
+  if (x1 < x0) return null;
+  const w = x1 - x0 + 1;
+  const h = y1 - y0 + 1;
+  const out = new Uint8Array(w * h);
+  for (let y = 0; y < h; y++) out.set(mask.subarray((y0 + y) * width + x0, (y0 + y) * width + x0 + w), y * w);
+  return { mask: out, width: w, height: h, x0, y0 };
+}
+
+/**
+ * Whether the row is an animal's genes. The livestock panel is drawn like the planter's and
+ * its badges are the same green and red, but they always read D L Y F H and a number. The
+ * letter classifier only knows plant letters and would name each one's nearest look-alike, so
+ * an animal with no grey badges would come out as a clone.
+ */
+function isLivestockRow(glyphs: (BinaryGlyph | null)[]): boolean {
+  const reads = (slot: number, letter: string): boolean => {
+    const glyph = glyphs[slot];
+    return !!glyph && classifyGlyph(glyph, 'DLFGHYWX')?.char === letter;
+  };
+  return [reads(0, 'D'), reads(1, 'L'), reads(3, 'F')].filter(Boolean).length >= 2;
+}
+
 function unreadableSlot(index: number, color: BadgeColor, reject: DesktopSlotReject, inkShare = 0): DesktopSlotRead {
   return {
     index,
@@ -409,6 +447,7 @@ export function readDesktopGeneRow(
   if (badgeCount < GENES_PER_ROW - 1) return empty('not-a-row', layout);
 
   const slots: DesktopSlotRead[] = [];
+  const glyphs: (BinaryGlyph | null)[] = [];
   let inkedSlots = 0;
 
   for (const column of layout.columns) {
@@ -432,6 +471,7 @@ export function readDesktopGeneRow(
     const cleaned = built.width >= 24 ? despeckle(built.mask, built.width, built.height) : built.mask;
     const isolated = isolateGlyphInk(cleaned, built.width, built.height);
     const features = extractGlyphFeatures(isolated, built.width, built.height);
+    glyphs[column.index] = trimGlyph(isolated, built.width, built.height);
 
     if (!features) {
       slots.push(unreadableSlot(column.index, column.color, 'no-ink', built.inkShare));
@@ -479,6 +519,7 @@ export function readDesktopGeneRow(
 
   // Badges with no letters in them are a planter UI element, not a plant.
   if (inkedSlots < GENES_PER_ROW - 1) return empty('not-a-row', layout);
+  if (isLivestockRow(glyphs)) return empty('not-a-row', layout);
 
   const resolved = slots.filter(slot => slot.reject === null && slot.gene);
   const geneString = resolved.length === GENES_PER_ROW ? slots.map(slot => slot.gene).join('') : null;

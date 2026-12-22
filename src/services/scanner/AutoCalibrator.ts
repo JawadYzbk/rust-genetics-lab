@@ -26,6 +26,47 @@ export class AutoCalibrator {
     frame: AnalysisFrame,
     preferredRegionIndex?: number
   ): { regionIndex: number; region: ScannerRegion } | { error: string } {
+    const rowCandidates = AutoCalibrator.findRows(frame);
+    if ('error' in rowCandidates) return rowCandidates;
+
+    // 3. Select best candidate based on target region or screen position
+    // Filter candidates strictly according to the region being calibrated:
+    // Region 0 (Inventory Tooltip/Info panel): MUST be in the left half of the screen (X < 0.52)
+    // Region 1 (Planter Tooltip): MUST be in the right half of the screen (X >= 0.50)
+    let filteredCandidates = rowCandidates;
+    if (preferredRegionIndex === 0) {
+      const leftCandidates = rowCandidates.filter(c => c.center.x < frame.width * 0.52);
+      if (leftCandidates.length > 0) {
+        filteredCandidates = leftCandidates;
+      }
+    } else if (preferredRegionIndex === 1) {
+      const rightCandidates = rowCandidates.filter(c => c.center.x >= frame.width * 0.50);
+      if (rightCandidates.length > 0) {
+        filteredCandidates = rightCandidates;
+      }
+    }
+
+    // Pick highest scoring candidate within the targeted half
+    const targetCandidate = filteredCandidates.slice().sort((a, b) => b.score - a.score)[0];
+    return AutoCalibrator.regionFor(targetCandidate, frame, preferredRegionIndex);
+  }
+
+  /**
+   * Every row that could hold genes, best first, for a caller that checks each by reading it.
+   * Terrain can outscore the real row; what it cannot do is spell six letters.
+   */
+  public static findRegions(frame: AnalysisFrame, limit = 6): { regionIndex: number; region: ScannerRegion }[] {
+    const rows = AutoCalibrator.findRows(frame);
+    if ('error' in rows) return [];
+    return rows
+      .slice()
+      .sort((a, b) => b.score - a.score)
+      .slice(0, limit)
+      .map(row => AutoCalibrator.regionFor(row, frame));
+  }
+
+  /** Six-badge rows anywhere in the frame. */
+  private static findRows(frame: AnalysisFrame): BuiltCandidate[] | { error: string } {
     // 1. Detect Rust red/green badge candidates across the frame. Dirt, sand and wood pass
     // the red test, so a whole screen of terrain leaves a few hundred badge-shaped blobs;
     // keeping only the largest 96 drops the badges first at small UI scales. Calibration
@@ -58,28 +99,15 @@ export class AutoCalibrator {
       return { error: 'Found badges, but could not align a complete 6-gene row. Make sure the tooltip is fully visible.' };
     }
 
-    // 3. Select best candidate based on target region or screen position
-    let targetCandidate: BuiltCandidate;
+    return rowCandidates;
+  }
 
-    // Filter candidates strictly according to the region being calibrated:
-    // Region 0 (Inventory Tooltip/Info panel): MUST be in the left half of the screen (X < 0.52)
-    // Region 1 (Planter Tooltip): MUST be in the right half of the screen (X >= 0.50)
-    let filteredCandidates = rowCandidates;
-    if (preferredRegionIndex === 0) {
-      const leftCandidates = rowCandidates.filter(c => c.center.x < frame.width * 0.52);
-      if (leftCandidates.length > 0) {
-        filteredCandidates = leftCandidates;
-      }
-    } else if (preferredRegionIndex === 1) {
-      const rightCandidates = rowCandidates.filter(c => c.center.x >= frame.width * 0.50);
-      if (rightCandidates.length > 0) {
-        filteredCandidates = rightCandidates;
-      }
-    }
-
-    // Pick highest scoring candidate within the targeted half
-    targetCandidate = filteredCandidates.slice().sort((a, b) => b.score - a.score)[0];
-
+  /** The region that fits a found row. */
+  private static regionFor(
+    targetCandidate: BuiltCandidate,
+    frame: AnalysisFrame,
+    preferredRegionIndex?: number
+  ): { regionIndex: number; region: ScannerRegion } {
     // Determine target region type if not explicitly requested
     const normCenterX = targetCandidate.center.x / frame.width;
     const resolvedRegionIndex = preferredRegionIndex !== undefined

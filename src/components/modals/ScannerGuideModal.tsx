@@ -128,7 +128,7 @@ export const ScannerGuideModal: React.FC = () => {
         {/* Step 3 */}
         <Box>
           <Typography variant="body2" sx={{ fontFamily: 'monospace', fontSize: '0.85rem', color: 'var(--gl-text-secondary)', mb: 1 }}>
-            3. <strong style={{ color: 'var(--gl-primary)' }}>[NEW!]</strong> If you want to run the scanner with a different screen ratio or conflicting Rust settings, start scanning and adjust the screen regions by clicking the gear ⚙ icon. A properly configured scanner should have a preview like this:
+            3. <strong style={{ color: 'var(--gl-primary)' }}>[NEW!]</strong> No calibration needed for the new engine's inventory and planter boxes: the genes are found on screen by themselves, whatever the resolution or UI scale. The old inventory tooltip is usually found too; if a panel is not picked up, adjust its screen region by clicking the gear ⚙ icon. A properly placed region should have a preview like this:
           </Typography>
           <Box sx={{ display: 'flex', justifyContent: 'center', py: 1 }}>
             <SaplingGeneRepr sapling={SAMPLE_SCAN_SAPLING} size="medium" showConnectors={true} />

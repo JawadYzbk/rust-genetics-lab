@@ -36,14 +36,29 @@ export interface NameBand {
   capHeight: number;
 }
 
-export const PLANT_NAME_BANDS: Record<ScannerRegionType, NameBand> = {
+/** The panels a gene row can sit in, each with its title somewhere else. */
+export type PlantPanel = ScannerRegionType | 'inventory-letters';
+
+export const PLANT_NAME_BANDS: Record<PlantPanel, NameBand> = {
   // Starts right of the plant icon (which ends ~1.2 pitches left). Ends at 4.8, enough for
   // "YELLOW BERRY" (~4.1 pitches) and short of the panel's edge at ~5.6: past it the band
   // would see whatever terrain is behind the panel, often brighter than the text.
   planter: { x0: -0.95, x1: 4.8, y0: -1.7, y1: -0.95, capHeight: 0.27 },
   // Stops above the description box, whose sentence also names the plant in mixed case.
-  inventory: { x0: -5.6, x1: 6.5, y0: -7.85, y1: -6.2, capHeight: 0.68 }
+  inventory: { x0: -5.6, x1: 6.5, y0: -7.85, y1: -6.2, capHeight: 0.68 },
+  // The new engine's panel, whose genes are plain letters. Measured from the row's right edge
+  // in gene-letter heights (see letterRowGeometry), since the letters have no pitch. Starts
+  // between the player's name and the title, ends past "YELLOW BERRY CLONE".
+  'inventory-letters': { x0: -29.3, x1: -5, y0: -16.8, y1: -14.4, capHeight: 1.4 }
 };
+
+/**
+ * The new engine's gene row as a RowGeometry: `x` is the row's right edge, which every value
+ * in the panel lines up with, and `pitch` is the height of its letters.
+ */
+export function letterRowGeometry(row: { right: number; top: number; bottom: number; capHeight: number }): RowGeometry {
+  return { x: row.right, y: (row.top + row.bottom) / 2, pitch: row.capHeight };
+}
 
 const shifted = (band: NameBand, dy: number, dx0 = 0): NameBand => ({ ...band, x0: band.x0 + dx0, y0: band.y0 + dy, y1: band.y1 + dy });
 
@@ -54,16 +69,18 @@ const shifted = (band: NameBand, dy: number, dx0 = 0): NameBand => ({ ...band, x
  * on; the inventory tooltip's title can also start further left. Only a known plant name
  * counts as a hit, so looking more widely cannot invent a plant.
  */
-export const PLANT_NAME_SEARCH: Record<ScannerRegionType, NameBand[]> = {
+export const PLANT_NAME_SEARCH: Record<PlantPanel, NameBand[]> = {
   planter: [0, -0.3, 0.3, -0.6, 0.6].map((dy) => shifted(PLANT_NAME_BANDS.planter, dy)),
   inventory: [0, -0.6, 0.6, -1.2, 1.2, -1.8, 1.8].flatMap((dy) => [
     shifted(PLANT_NAME_BANDS.inventory, dy),
     shifted(PLANT_NAME_BANDS.inventory, dy, -2)
-  ])
+  ]),
+  // The GENETICS line can move by whole lines (2.18 letter heights) when the list scrolls.
+  'inventory-letters': [0, -0.6, 0.6, 2.18, -2.18].map((dy) => shifted(PLANT_NAME_BANDS['inventory-letters'], dy))
 };
 
 /** The image rectangle to read the plant name from, in pixels. */
-export function plantNameRect(row: RowGeometry, type: ScannerRegionType, band: NameBand = PLANT_NAME_BANDS[type]) {
+export function plantNameRect(row: RowGeometry, type: PlantPanel, band: NameBand = PLANT_NAME_BANDS[type]) {
   return {
     x0: row.x + band.x0 * row.pitch,
     x1: row.x + band.x1 * row.pitch,
@@ -289,7 +306,7 @@ export interface PlantTitleRead {
 export function readPlantTitle(
   image: RasterImage,
   row: RowGeometry,
-  type: ScannerRegionType,
+  type: PlantPanel,
   band: NameBand = PLANT_NAME_BANDS[type]
 ): PlantTitleRead {
   const none = (glyphCount: number): PlantTitleRead => ({ text: '', plant: null, glyphCount, score: 0 });
@@ -320,7 +337,7 @@ export function readPlantTitle(
 export function searchPlantTitle(
   image: RasterImage,
   row: RowGeometry,
-  type: ScannerRegionType
+  type: PlantPanel
 ): { read: PlantTitleRead; band: NameBand } {
   let best: { read: PlantTitleRead; band: NameBand } | null = null;
   for (const band of PLANT_NAME_SEARCH[type]) {
@@ -332,7 +349,7 @@ export function searchPlantTitle(
 }
 
 /** Reads the plant named above a gene row, or null when the title is missing or unclear. */
-export function readPlantName(image: RasterImage, row: RowGeometry, type: ScannerRegionType): PlantNameRead | null {
+export function readPlantName(image: RasterImage, row: RowGeometry, type: PlantPanel): PlantNameRead | null {
   const read = readPlantTitle(image, row, type);
   return read.plant ? { plant: read.plant, text: read.text, score: read.score } : null;
 }

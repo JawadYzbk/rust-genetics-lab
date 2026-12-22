@@ -1,4 +1,12 @@
-import { NameBand, PLANT_NAME_SEARCH, RowGeometry, plantNameRect, searchPlantTitle } from './scanner/plantNameReader.ts';
+import {
+  NameBand,
+  PLANT_NAME_SEARCH,
+  PlantPanel,
+  RowGeometry,
+  letterRowGeometry,
+  plantNameRect,
+  searchPlantTitle
+} from './scanner/plantNameReader.ts';
 import { ScannerRegion, StorageService } from './storageService.ts';
 import {
   ScannerEvent,
@@ -19,6 +27,11 @@ import { ScannerStarvationDetector } from './scanner/ScannerStarvationDetector.t
 import { AutoCalibrator, AutoCalibrateResult } from './scanner/AutoCalibrator.ts';
 import { DesktopTemplateRecognizer, DesktopTemplateResult } from './scanner/DesktopTemplateRecognizer.ts';
 import { rasterToCanvas, releaseRasterCanvases } from './scanner/vision/frameGrabber.ts';
+import { LetterRowTracker } from './scanner/LetterRowTracker.ts';
+import { PanelLocatorClient } from './scanner/PanelLocatorClient.ts';
+import { letterRowRegion, regionPixels } from './scanner/panelLocator.ts';
+import type { LetterRowRead } from './scanner/vision/letterRowReader.ts';
+import type { PlantLocatorResponse } from '../workers/plantLocator.worker.ts';
 import {
   CaptureFrameSource,
   createTrackFrameSource,
@@ -40,6 +53,26 @@ const RED_GENES = new Set(['W', 'X']);
 
 /** How soon after an instant accept a one-slot-different read counts as its correction. */
 const MISREAD_CORRECTION_WINDOW_MS = 2500;
+
+/**
+ * Track keys (see ScanCandidate.trackKey). A region's saved place uses its own index; the
+ * place found on screen for it is AUTO_TRACK further on; the new engine's letters have one.
+ */
+const AUTO_TRACK = 2;
+const LETTER_TRACK = 4;
+
+/** How long a source counts as "being read" after its last read, for previews and hand-over. */
+const RECENT_READ_MS = 1000;
+/** The search for panels starts once nothing has been read for this long. */
+const LOCATE_AFTER_MS = 400;
+/** The gene letters have to be gone this long before the same genes count as a new clone. */
+const LETTERS_GONE_MS = 400;
+/** Below this in any slot, a letter row is a guess; the same still frame would confirm it. */
+const MIN_LETTER_CONFIDENCE = 25;
+/** How often the plant is re-checked while the same genes stay on screen. */
+const PLANT_RECHECK_MS = 300;
+/** Nudging a region by hand keeps found places out of its way for this long. */
+const MANUAL_HOLD_MS = 15000;
 
 function hammingDistance(a: string, b: string): number {
   if (a.length !== b.length) return Infinity;
@@ -114,6 +147,18 @@ export class ScannerService {
   private slotOcrInFlight = false;
   private fallbackReadCount = 0;
   private lastScannedFrameCount = -1;
+
+  // Panels found without calibration
+  private readonly letterTracker = new LetterRowTracker();
+  private readonly locator = new PanelLocatorClient(found => this.handleLocated(found));
+  /** Badge rows found away from the saved regions, by region index. */
+  private autoRegions: Record<number, ScannerRegion | undefined> = {};
+  /** `performance.now()` of each track's last read. */
+  private lastReadAt: Record<number, number> = {};
+  private lastLetterRow: LetterRowRead | null = null;
+  private manualHoldUntil = 0;
+  /** The plant last added from the letters, and one that may be replacing it. */
+  private letterPlant: { added?: string; next?: string; checkedAt: number } = { checkedAt: 0 };
 
   // Reusable Canvases
   private previewCanvases: HTMLCanvasElement[] = [];
@@ -379,8 +424,12 @@ export class ScannerService {
       this.lastPreviewEmitTime = now;
     }
 
+    // The new engine's genes are found by themselves and need no region.
+    const letterRow = this.trackLetterRow(frame, videoW, videoH);
+
     // Step 1: Evaluate Active Regions and Previews
     const activeCandidates: {
+      track: number;
       rIdx: number;
       type: ScannerRegionType;
       xPx: number;
@@ -394,25 +443,38 @@ export class ScannerService {
       roiData?: Uint8ClampedArray;
     }[] = [];
 
+    const sources: { track: number; rIdx: number; reg: ScannerRegion }[] = this.regions.map((reg, rIdx) => ({
+      track: rIdx,
+      rIdx,
+      reg
+    }));
     for (let rIdx = 0; rIdx < this.regions.length; rIdx++) {
-      const reg = this.regions[rIdx];
-      const xPx = Math.round(videoW * reg.TOP_LEFT_X);
-      const yPx = Math.round(videoH * reg.TOP_LEFT_Y);
-      const wPx = Math.round(videoW * reg.WIDTH);
-      const normH = reg.WIDTH * reg.HEIGHT_TO_WIDTH_RATIO;
-      const hPx = Math.ceil(videoH * normH);
+      const reg = this.autoRegions[rIdx];
+      if (reg && !this.isManualHold()) sources.push({ track: rIdx + AUTO_TRACK, rIdx, reg });
+    }
+
+    for (const { track, rIdx, reg } of sources) {
+      const isSaved = track === rIdx;
+      const { x: xPx, y: yPx, w: wPx, h: hPx } = regionPixels(reg, videoW, videoH);
 
       if (wPx <= 0 || hPx <= 0) continue;
 
-      // Rust Breeder-style Preview Rendering (throttled)
-      if (shouldEmitPreview) {
-        this.renderPreview(rIdx, xPx, yPx, wPx, hPx, reg, frame);
+      // Rust Breeder-style Preview Rendering (throttled), of the place actually being read.
+      if (shouldEmitPreview && isSaved) {
+        const shown = this.previewRegion(rIdx, videoW, videoH);
+        const box = regionPixels(shown, videoW, videoH);
+        // Letters are not evenly spaced, so slot guides would only cover them.
+        const isLetters = rIdx === 0 && !!this.lastLetterRow && !this.isManualHold();
+        this.renderPreview(rIdx, box.x, box.y, box.w, box.h, shown, frame, !isLetters);
       }
 
-      if (!this.roiCanvases[rIdx]) {
-        this.roiCanvases[rIdx] = document.createElement('canvas');
+      // The item panel shows letters, so it cannot be showing badges.
+      if (rIdx === 0 && this.isBeingRead(LETTER_TRACK)) continue;
+
+      if (!this.roiCanvases[track]) {
+        this.roiCanvases[track] = document.createElement('canvas');
       }
-      const roiCanvas = this.roiCanvases[rIdx];
+      const roiCanvas = this.roiCanvases[track];
       roiCanvas.width = wPx;
       roiCanvas.height = hPx;
       const roiCtx = roiCanvas.getContext('2d', { willReadFrequently: true });
@@ -423,11 +485,11 @@ export class ScannerService {
 
       // Activity Score Calculation
       const score = GeneImagePreprocessor.computeRegionActivityScore(roiData);
-      this.activityScores[rIdx] = score;
+      if (isSaved) this.activityScores[rIdx] = score;
 
       if (score < SCANNER_CONFIG.recognition.activeRegionThreshold) {
-        const wasVisible = this.deduplicator.isRegionCurrentlyVisible(rIdx);
-        this.deduplicator.markRegionDismissed(rIdx);
+        const wasVisible = this.deduplicator.isRegionCurrentlyVisible(track);
+        this.deduplicator.markRegionDismissed(track);
         if (wasVisible) {
           this.emit({ type: 'IDLE', regionIndex: rIdx });
         }
@@ -435,15 +497,15 @@ export class ScannerService {
       }
 
       const signature = this.changeDetector.computeSignature(roiCtx, wPx, hPx);
-      const hasChanged = this.changeDetector.hasChanged(rIdx, signature);
+      const hasChanged = this.changeDetector.hasChanged(track, signature);
       // Fast-Path: when tooltip activity is present, use fastStableDurationMs (15ms)
       const isStable = this.stabilityDetector.registerFrame(
-        rIdx,
+        track,
         signature,
         SCANNER_CONFIG.performance.roiChangeThreshold,
         SCANNER_CONFIG.performance.fastStableDurationMs
       );
-      const lastOcr = this.lastOcrTimestamps[rIdx] || 0;
+      const lastOcr = this.lastOcrTimestamps[track] || 0;
 
       if ((hasChanged && isStable) || isStable || now - lastOcr > 120) {
         const geneWPx = Math.round(wPx * reg.GENE_WIDTH_TO_WIDTH_RATIO);
@@ -451,6 +513,7 @@ export class ScannerService {
         const gapWPx = Math.max(0, (wPx - totalGeneW) / 5);
 
         activeCandidates.push({
+          track,
           rIdx,
           type: rIdx === 0 ? 'inventory' : 'planter',
           xPx,
@@ -466,7 +529,7 @@ export class ScannerService {
       }
     }
 
-    if (activeCandidates.length === 0 && this.activeRegionType !== 'none') {
+    if (activeCandidates.length === 0 && !letterRow && this.activeRegionType !== 'none') {
       this.activeRegionType = 'none';
       this.emit({
         type: 'ACTIVE_REGION_CHANGED',
@@ -477,11 +540,11 @@ export class ScannerService {
 
     // Step 2: Arbitrated Multi-Region Recognition
     // Fast-path template recognition does not even need Tesseract to be warm!
-    if (activeCandidates.length > 0 && !this.isOcrInProgress) {
+    if ((activeCandidates.length > 0 || letterRow) && !this.isOcrInProgress) {
       this.isOcrInProgress = true;
       this.scanCount++;
 
-      this.processArbitratedScan(activeCandidates)
+      this.processArbitratedScan(activeCandidates, letterRow)
         .catch((error) => {
           console.error('Scanner pipeline failed', error);
           this.setPipelineStage('error');
@@ -497,8 +560,71 @@ export class ScannerService {
       );
     }
 
+    // Nothing readable where the scanner is looking: look everywhere else.
+    if (startTime - Math.max(0, ...Object.values(this.lastReadAt)) > LOCATE_AFTER_MS) {
+      this.locator.search(frame, videoW, videoH, startTime);
+    }
+
     this.lastScanLatency = performance.now() - startTime;
     this.evaluateStarvation(startTime);
+  }
+
+  private isBeingRead(track: number): boolean {
+    const at = this.lastReadAt[track];
+    return at !== undefined && performance.now() - at < RECENT_READ_MS;
+  }
+
+  private isManualHold(): boolean {
+    return performance.now() < this.manualHoldUntil;
+  }
+
+  /** This frame's new-engine gene row, noting when it leaves the screen. */
+  private trackLetterRow(frame: CanvasImageSource, width: number, height: number): LetterRowRead | null {
+    const row = this.letterTracker.read(frame, width, height);
+    const now = performance.now();
+    if (row) {
+      this.lastReadAt[LETTER_TRACK] = now;
+      // Votes from an earlier look at the same genes may be about another plant.
+      if (row.genes !== this.lastLetterRow?.genes) this.plantVotes.delete(`${LETTER_TRACK}:${row.genes}`);
+      this.lastLetterRow = row;
+    } else if (this.lastLetterRow && now - (this.lastReadAt[LETTER_TRACK] ?? 0) > LETTERS_GONE_MS) {
+      this.lastLetterRow = null;
+      this.deduplicator.markRegionDismissed(LETTER_TRACK);
+      this.votingService.reset(LETTER_TRACK);
+      this.letterPlant = { checkedAt: 0 };
+      this.emit({ type: 'IDLE', regionIndex: 0 });
+    }
+    return row;
+  }
+
+  /** Takes over what the full-frame search found; the next frames read it like any other. */
+  private handleLocated(found: PlantLocatorResponse): void {
+    if (!this.isScanning || !this.frameSource || found.width === 0) return;
+    if (found.letters) {
+      const scale = this.frameSource.width / found.width;
+      const row = found.letters;
+      this.letterTracker.aimAt({
+        ...row,
+        capHeight: row.capHeight * scale,
+        left: row.left * scale,
+        right: row.right * scale,
+        top: row.top * scale,
+        bottom: row.bottom * scale
+      });
+    }
+    if (found.badges) {
+      const { regionIndex, region, genes } = found.badges;
+      console.log(`[Scanner] Found a gene row off the saved region ${regionIndex + 1}: ${genes}`);
+      this.autoRegions[regionIndex] = region;
+    }
+  }
+
+  /** The place a region is being read from: found on screen, or saved. */
+  private previewRegion(rIdx: number, width: number, height: number): ScannerRegion {
+    if (this.isManualHold()) return this.regions[rIdx];
+    if (rIdx === 0 && this.lastLetterRow) return letterRowRegion(this.lastLetterRow, width, height);
+    const auto = this.autoRegions[rIdx];
+    return auto && this.isBeingRead(rIdx + AUTO_TRACK) ? auto : this.regions[rIdx];
   }
 
   /** Watches capture and pipeline health, and announces changes to it. */
@@ -545,7 +671,7 @@ export class ScannerService {
    * an OCR letter that disagrees is discarded rather than trusted over the colour.
    */
   private async completeWithSlotOcr(
-    item: { rIdx: number; wPx: number; hPx: number; geneWPx: number; gapWPx: number; signature: number; roiData?: Uint8ClampedArray },
+    item: { track: number; wPx: number; hPx: number; geneWPx: number; gapWPx: number; signature: number; roiData?: Uint8ClampedArray },
     read: DesktopTemplateResult
   ): Promise<{ geneString: string; confidence: number; latencyMs: number } | null> {
     const readSlotLetters = this.recognizer.readSlotLetters;
@@ -556,13 +682,13 @@ export class ScannerService {
     if (read.resolvedCount < 4 || read.unresolvedSlots.length === 0) return null;
     if (this.slotOcrInFlight) return null;
 
-    const previous = this.slotOcrAttempts[item.rIdx];
+    const previous = this.slotOcrAttempts[item.track];
     const now = Date.now();
     const sameTooltip =
       previous && Math.abs(item.signature - previous.signature) / Math.max(1, Math.abs(previous.signature)) < 0.02;
     if (sameTooltip && now - previous.at < SCANNER_CONFIG.recognition.slotOcrRetryMs) return null;
 
-    this.slotOcrAttempts[item.rIdx] = { signature: item.signature, at: now };
+    this.slotOcrAttempts[item.track] = { signature: item.signature, at: now };
     this.slotOcrInFlight = true;
     this.setPipelineStage('slot-ocr');
     const started = performance.now();
@@ -631,6 +757,7 @@ export class ScannerService {
 
   private async processArbitratedScan(
     regionsToScan: {
+      track: number;
       rIdx: number;
       type: ScannerRegionType;
       xPx: number;
@@ -642,7 +769,8 @@ export class ScannerService {
       signature: number;
       activityScore: number;
       roiData?: Uint8ClampedArray;
-    }[]
+    }[],
+    letterRow: LetterRowRead | null
   ): Promise<void> {
     if (!this.frameSource) return;
     const ocrStartTime = performance.now();
@@ -650,9 +778,27 @@ export class ScannerService {
     let rowOcrLatency = 0;
     let slotOcrLatency = 0;
 
+    if (letterRow && letterRow.minSlotConfidence >= MIN_LETTER_CONFIDENCE) {
+      candidates.push({
+        trackKey: LETTER_TRACK,
+        regionIndex: 0,
+        regionType: 'inventory',
+        genes: letterRow.genes,
+        confidence: letterRow.confidence,
+        geneConfidences: letterRow.slotConfidences,
+        activityScore: 1,
+        valid: true,
+        acceptImmediately: letterRow.minSlotConfidence >= SCANNER_CONFIG.recognition.instantAcceptSlotConfidence,
+        rowGeometry: letterRowGeometry(letterRow),
+        panel: 'inventory-letters'
+      });
+    }
+
     for (const item of regionsToScan) {
-      this.lastOcrTimestamps[item.rIdx] = Date.now();
+      this.lastOcrTimestamps[item.track] = Date.now();
       if (!item.roiData) continue;
+      // The saved place reads fine, so the found one would only repeat it.
+      if (item.track !== item.rIdx && candidates.some(c => c.regionIndex === item.rIdx)) continue;
 
       this.setPipelineStage('template-match');
       const read = DesktopTemplateRecognizer.recognizeFromRoi(
@@ -664,11 +810,11 @@ export class ScannerService {
       );
 
       if (!read) {
-        this.lastReads[item.rIdx] = null;
+        this.lastReads[item.track] = null;
         continue;
       }
 
-      this.lastReads[item.rIdx] = read;
+      this.lastReads[item.track] = read;
       rowOcrLatency += read.latencyMs;
 
       let geneString = read.geneString;
@@ -695,8 +841,10 @@ export class ScannerService {
 
       if (!geneString || confidence < SCANNER_CONFIG.recognition.minConfidence) continue;
 
+      this.lastReadAt[item.track] = performance.now();
       const centers = read.geometry?.centers;
       candidates.push({
+        trackKey: item.track,
         regionIndex: item.rIdx,
         regionType: item.type,
         genes: geneString,
@@ -760,7 +908,7 @@ export class ScannerService {
 
       // Step 4: Temporal confirmation (per-region history with instant fast-path)
       const votedResult = this.votingService.addCandidate(
-        candidate.regionIndex,
+        candidate.trackKey,
         {
           geneString: candidate.genes,
           confidence: candidate.confidence
@@ -776,23 +924,26 @@ export class ScannerService {
       if (emittedGenesThisCycle.has(votedResult.geneString)) continue;
 
       // Step 5: Display-state lock (per-region dedup)
-      const targetRegion = regionsToScan.find(r => r.rIdx === candidate.regionIndex);
+      // The letters sit on a see-through panel whose pixels change with the world behind it, so
+      // they carry no signature: only other genes, or another plant, make it another clone.
+      const targetRegion = regionsToScan.find(r => r.track === candidate.trackKey);
       const signature = targetRegion ? targetRegion.signature : 0;
+      if (candidate.trackKey === LETTER_TRACK) this.watchLetterPlant(candidate);
 
       // A row accepted instantly (one confident frame, no vote) can carry one misread slot;
       // the next frames then settle on the true genes, which differ from it in that one slot.
       // That is the same tooltip read better, not a second plant, so it replaces the first.
-      const previousEmit = this.lastEmits[candidate.regionIndex];
+      const previousEmit = this.lastEmits[candidate.trackKey];
       const emitNow = performance.now();
       const isCorrection =
         !!previousEmit &&
         previousEmit.instant &&
-        this.deduplicator.isRegionCurrentlyVisible(candidate.regionIndex) &&
+        this.deduplicator.isRegionCurrentlyVisible(candidate.trackKey) &&
         emitNow - previousEmit.at < MISREAD_CORRECTION_WINDOW_MS &&
         hammingDistance(previousEmit.genes, votedResult.geneString) === 1;
 
       const shouldEmit = this.deduplicator.shouldAccept(
-        candidate.regionIndex,
+        candidate.trackKey,
         votedResult.geneString,
         signature
       );
@@ -802,10 +953,12 @@ export class ScannerService {
       }
 
       // A correction is never itself corrected, so two readings cannot flip back and forth.
-      this.lastEmits[candidate.regionIndex] = {
+      this.lastEmits[candidate.trackKey] = {
         genes: votedResult.geneString,
         at: emitNow,
-        instant: !!candidate.acceptImmediately && !isCorrection
+        // The letters read the same on every frame, so one that differs is another clone: two
+        // clones a single gene apart, picked in quick succession, are both kept.
+        instant: !!candidate.acceptImmediately && !isCorrection && candidate.trackKey !== LETTER_TRACK
       };
 
       if (isCorrection) {
@@ -831,13 +984,16 @@ export class ScannerService {
       emittedGenesThisCycle.add(votedResult.geneString);
       emittedAny = true;
 
+      const plantType = this.takePlantVote(candidate.trackKey, votedResult.geneString);
+      if (candidate.trackKey === LETTER_TRACK) this.letterPlant = { added: plantType, checkedAt: performance.now() };
+
       this.emit({
         type: 'SAPLING-FOUND',
         regionIndex: candidate.regionIndex,
         regionType: candidate.regionType,
         geneString: votedResult.geneString,
         confidence: votedResult.confidence,
-        plantType: this.takePlantVote(candidate.regionIndex, votedResult.geneString)
+        plantType
       });
     }
 
@@ -861,6 +1017,7 @@ export class ScannerService {
     x0: number,
     y0: number,
     regionType: ScannerRegionType,
+    panel: PlantPanel,
     read: { text: string; plant: string | null; glyphCount: number }
   ): void {
     try {
@@ -870,7 +1027,7 @@ export class ScannerService {
       const ctx = debug.getContext('2d');
       if (!ctx) return;
       ctx.drawImage(crop, 0, 0);
-      const rect = plantNameRect(row, regionType, band);
+      const rect = plantNameRect(row, panel, band);
       ctx.strokeStyle = read.plant ? '#22c55e' : '#ef4444';
       ctx.lineWidth = 1;
       ctx.strokeRect(rect.x0 - x0 + 0.5, rect.y0 - y0 + 0.5, rect.x1 - rect.x0, rect.y1 - rect.y0);
@@ -892,7 +1049,7 @@ export class ScannerService {
    * At most a few reads per row; each is a small crop.
    */
   private votePlantType(candidate: ScanCandidate): void {
-    const key = `${candidate.regionIndex}:${candidate.genes}`;
+    const key = `${candidate.trackKey}:${candidate.genes}`;
     let votes = this.plantVotes.get(key);
     if (!votes) {
       if (this.plantVotes.size > 32) this.plantVotes.clear();
@@ -907,8 +1064,8 @@ export class ScannerService {
   }
 
   /** The plant most reads of this row named, or undefined; forgets the row's votes. */
-  private takePlantVote(regionIndex: number, genes: string): string | undefined {
-    const key = `${regionIndex}:${genes}`;
+  private takePlantVote(trackKey: number, genes: string): string | undefined {
+    const key = `${trackKey}:${genes}`;
     const votes = this.plantVotes.get(key);
     this.plantVotes.delete(key);
     let best: string | undefined;
@@ -924,6 +1081,25 @@ export class ScannerService {
   }
 
   /**
+   * Notices when the same genes now belong to another plant (a berry clone picked right after
+   * a hemp clone with the same genetics) and lets them count as a new clone. Two reads in a
+   * row have to agree, so one misread title does not add a clone twice.
+   */
+  private watchLetterPlant(candidate: ScanCandidate): void {
+    const { added, next, checkedAt } = this.letterPlant;
+    const now = performance.now();
+    if (!added || now - checkedAt < PLANT_RECHECK_MS) return;
+    if (this.lastEmits[LETTER_TRACK]?.genes !== candidate.genes) return;
+    const plant = this.readPlantType(candidate);
+    const changed = !!plant && plant !== added;
+    if (changed && plant === next) {
+      this.plantVotes.set(`${LETTER_TRACK}:${candidate.genes}`, new Map([[plant, 1]]));
+      this.deduplicator.markRegionDismissed(LETTER_TRACK);
+    }
+    this.letterPlant = { added, next: changed ? plant : undefined, checkedAt: now };
+  }
+
+  /**
    * The plant the panel around a row names, from the live frame; any failure just means
    * "not detected". The bands are placed from the row's detected geometry.
    */
@@ -931,12 +1107,13 @@ export class ScannerService {
     const row = candidate.rowGeometry;
     const frame = this.frameSource?.current();
     if (!row || !frame || !this.frameSource) return undefined;
+    const panel: PlantPanel = candidate.panel ?? candidate.regionType;
     try {
       // The detected geometry first, then with the pitch a little off; each searches the
       // bands above the row (see PLANT_NAME_SEARCH).
       const attempts = [row, { ...row, pitch: row.pitch * 0.95 }, { ...row, pitch: row.pitch * 1.05 }];
       // One crop covers every band of every attempt.
-      const rects = attempts.flatMap(a => PLANT_NAME_SEARCH[candidate.regionType].map(band => plantNameRect(a, candidate.regionType, band)));
+      const rects = attempts.flatMap(a => PLANT_NAME_SEARCH[panel].map(band => plantNameRect(a, panel, band)));
       const x0 = Math.max(0, Math.floor(Math.min(...rects.map(r => r.x0))));
       const y0 = Math.max(0, Math.floor(Math.min(...rects.map(r => r.y0))));
       const x1 = Math.min(this.frameSource.width, Math.ceil(Math.max(...rects.map(r => r.x1))));
@@ -957,12 +1134,12 @@ export class ScannerService {
       let best: { attempt: RowGeometry; band: NameBand; read: ReturnType<typeof searchPlantTitle>['read'] } | null = null;
       for (const attempt of attempts) {
         const local = { x: attempt.x - x0, y: attempt.y - y0, pitch: attempt.pitch };
-        const { read, band } = searchPlantTitle(image, local, candidate.regionType);
+        const { read, band } = searchPlantTitle(image, local, panel);
         if (!best || read.plant || read.text.length > best.read.text.length) best = { attempt, band, read };
         if (read.plant) break;
       }
       if (!best) return undefined;
-      this.recordPlantRead(canvas, best.attempt, best.band, x0, y0, candidate.regionType, best.read);
+      this.recordPlantRead(canvas, best.attempt, best.band, x0, y0, candidate.regionType, panel, best.read);
       console.log(
         best.read.plant
           ? `[Scanner] Plant name: ${best.read.text} -> ${best.read.plant}`
@@ -987,7 +1164,8 @@ export class ScannerService {
     hPx: number,
     reg: ScannerRegion,
     /** The frame being scanned. Omitted by the nudge/scale callers, which take the latest. */
-    sourceFrame?: CanvasImageSource
+    sourceFrame?: CanvasImageSource,
+    showSlots = true
   ): void {
     const source = this.frameSource;
     const frame = sourceFrame ?? source?.current();
@@ -1047,7 +1225,7 @@ export class ScannerService {
     const totalGeneW = geneWPx * 6;
     const gapW = Math.max(0, (wPx - totalGeneW) / 5);
 
-    for (let slot = 0; slot < 6; slot++) {
+    for (let slot = 0; showSlots && slot < 6; slot++) {
       const slotSrcX = xPx + slot * (geneWPx + gapW);
       const slotLocalX = (slotSrcX - srcX) * scale;
       const slotLocalW = geneWPx * scale;
@@ -1084,6 +1262,7 @@ export class ScannerService {
   public getDiagnostics(): ScannerDiagnostics {
     const now = performance.now();
     const lastRead = this.getLastRead();
+    const letters = this.lastLetterRow;
     return {
       fps: this.currentFps,
       tickGapMs: Math.round(this.lastTickGap * 10) / 10,
@@ -1108,9 +1287,9 @@ export class ScannerService {
       isStarved: this.starvationDetector.getIsStarved(),
       starvationReason: this.starvationDetector.getStarvationReason(),
       frameSource: this.frameSource?.kind ?? 'none',
-      layoutSource: lastRead?.layoutSource ?? 'none',
-      resolvedSlots: lastRead?.resolvedCount ?? 0,
-      lastPartialRead: lastRead?.partial ?? '',
+      layoutSource: letters ? 'detected' : lastRead?.layoutSource ?? 'none',
+      resolvedSlots: letters ? 6 : lastRead?.resolvedCount ?? 0,
+      lastPartialRead: letters?.genes ?? lastRead?.partial ?? '',
       fallbackReads: this.fallbackReadCount,
       plantRead: this.lastPlantRead
     };
@@ -1118,8 +1297,8 @@ export class ScannerService {
 
   /** The most recent read from whichever region last produced one. */
   private getLastRead(): DesktopTemplateResult | null {
-    const active = this.lastReads[1] ?? null;
-    const inventory = this.lastReads[0] ?? null;
+    const active = this.lastReads[1] ?? this.lastReads[1 + AUTO_TRACK] ?? null;
+    const inventory = this.lastReads[0] ?? this.lastReads[AUTO_TRACK] ?? null;
     if (!active) return inventory;
     if (!inventory) return active;
     return active.resolvedCount >= inventory.resolvedCount ? active : inventory;
@@ -1142,6 +1321,7 @@ export class ScannerService {
   public moveRegion(regionIndex: number, dx: number, dy: number, videoW = 1920, videoH = 1080): void {
     const reg = this.regions[regionIndex];
     if (!reg) return;
+    this.manualHoldUntil = performance.now() + MANUAL_HOLD_MS;
 
     // Support both normalized delta (< 0.5) and pixel delta (>= 1)
     const actualVideoW = this.frameSource?.width || videoW;
@@ -1168,6 +1348,7 @@ export class ScannerService {
   public scaleRegion(regionIndex: number, dw: number, videoW = 1920): void {
     const reg = this.regions[regionIndex];
     if (!reg) return;
+    this.manualHoldUntil = performance.now() + MANUAL_HOLD_MS;
 
     const actualVideoW = this.frameSource?.width || videoW;
     const actualVideoH = this.frameSource?.height || 1080;
@@ -1205,6 +1386,7 @@ export class ScannerService {
 
   public setRegions(newRegions: ScannerRegion[]): void {
     this.regions = newRegions.map(r => ({ ...r }));
+    this.autoRegions = {};
     this.saveRegions();
 
     // Trigger instant preview frame re-render for both regions
@@ -1256,6 +1438,17 @@ export class ScannerService {
       };
     }
 
+    // The new engine's genes are read wherever they are; there is no region to place.
+    if (preferredRegionIndex !== 1 && this.lastLetterRow) {
+      return {
+        success: true,
+        regionIndex: 0,
+        detectedGenes: this.lastLetterRow.genes,
+        confidence: this.lastLetterRow.confidence,
+        message: 'The new inventory view is read automatically. No calibration needed.'
+      };
+    }
+
     const res = await AutoCalibrator.calibrateFromFrame(
       this.frameSource!.current(),
       this.frameSource!.width,
@@ -1282,6 +1475,14 @@ export class ScannerService {
     this.changeDetector.reset();
     this.stabilityDetector.reset();
     this.lastReads = {};
+    this.locator.stop();
+    this.letterTracker.reset();
+    this.autoRegions = {};
+    this.lastReadAt = {};
+    this.lastLetterRow = null;
+    this.lastEmits = {};
+    this.manualHoldUntil = 0;
+    this.letterPlant = { checkedAt: 0 };
     this.slotOcrAttempts = {};
     this.lastScannedFrameCount = -1;
     this.slotOcrInFlight = false;

@@ -68,6 +68,13 @@ export interface ScanCandidate {
   acceptImmediately?: boolean;
   /** Where the gene row is in the captured frame, for reading the panel's plant name. */
   rowGeometry?: { x: number; y: number; pitch: number };
+  /** Which panel layout `rowGeometry` measures. Defaults to the region's own. */
+  panel?: ScannerRegionType | 'inventory-letters';
+  /**
+   * What confirmation and duplicate checks are kept under. Two sources can feed one region
+   * (its saved place and one found on screen), and must not reset each other.
+   */
+  trackKey: number;
 }
 
 export interface RegionActivity {

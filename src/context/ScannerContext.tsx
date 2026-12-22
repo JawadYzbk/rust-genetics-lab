@@ -130,6 +130,7 @@ export const ScannerProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const lastProcessedGenesPerRegionRef = useRef<Record<number, string | null>>({});
   const lastProcessedTimeRef = useRef<number>(0);
   const lastProcessedGeneRef = useRef<string | null>(null);
+  const lastProcessedPlantRef = useRef<string | undefined>(undefined);
   const hasInitialPreviewRef = useRef<Record<number, boolean>>({});
 
   const activeProfile = useMemo(() => {
@@ -324,7 +325,10 @@ export const ScannerProvider: React.FC<{ children: React.ReactNode }> = ({ child
           setLastConfidence(evt.confidence || 90);
 
           const now = Date.now();
-          const isSameGene = lastProcessedGeneRef.current === evt.geneString;
+          // Same genes on another plant is another clone.
+          const isOtherPlant =
+            !!evt.plantType && !!lastProcessedPlantRef.current && evt.plantType !== lastProcessedPlantRef.current;
+          const isSameGene = lastProcessedGeneRef.current === evt.geneString && !isOtherPlant;
           const timeSinceLast = now - lastProcessedTimeRef.current;
 
           // STRICT DEBOUNCE: While sitting on the exact same plant, NEVER play duplicate sound repeatedly!
@@ -333,6 +337,7 @@ export const ScannerProvider: React.FC<{ children: React.ReactNode }> = ({ child
           }
 
           lastProcessedGeneRef.current = evt.geneString;
+          lastProcessedPlantRef.current = evt.plantType;
           lastProcessedTimeRef.current = now;
 
           // The panel names its plant. A clone of another plant joins that plant's group; if
@@ -504,6 +509,10 @@ export const ScannerProvider: React.FC<{ children: React.ReactNode }> = ({ child
           }
           return prev;
         });
+        notifySuccess(res.message);
+        return true;
+      } else if (res.success) {
+        // Nothing to place: the panel on screen is read without a region.
         notifySuccess(res.message);
         return true;
       } else {

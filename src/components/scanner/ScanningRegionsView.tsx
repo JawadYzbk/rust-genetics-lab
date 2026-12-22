@@ -89,8 +89,8 @@ export const ScanningRegionsView: React.FC<ScanningRegionsViewProps> = ({
     const tag = isInventory ? 'R1' : 'R2';
     const regionName = isInventory ? 'Inventory Tooltip' : 'Planter Tooltip';
     const regionDescription = isInventory
-      ? 'Scans plant tooltips inside your inventory or storage boxes.'
-      : 'Scans plant tooltips when looking directly at planter boxes.';
+      ? 'Reads clones in your inventory or storage boxes. The new engine’s item panel is found on its own; this region is for the old tooltip.'
+      : 'Reads plants when you look at a planter box. If the region is off, the panel is looked for across the whole screen.';
 
     const isCurrentlyDetecting = activeRegionIndex === rIdx;
 

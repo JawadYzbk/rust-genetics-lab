@@ -75,7 +75,7 @@ export const TOUR_STEPS: TourStep[] = [
     title: 'Scan genes from Rust',
     body: [
       'Share your Rust screen once and hover clones in game: in the inventory or in a planter. Each one is read and added to the right plant’s list on its own.',
-      'The Scanner HUD shows the two regions it reads. Auto-Detect places them on the gene row; the arrows and zoom fine-tune them, and presets keep them per resolution.',
+      'Nothing to set up: the gene row is looked for across the whole screen, in the old and the new engine. The Scanner HUD shows what is being read, and its region controls are there if a panel is ever missed.',
       'The plant type is read from the panel title. A quick misread is corrected in place rather than added twice.'
     ],
     page: 'workspace',
