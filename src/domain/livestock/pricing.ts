@@ -1,40 +1,43 @@
-import { LivestockGene, LIVESTOCK_BASE, LIVESTOCK_GENES, geneMultiplier } from './livestockGenes.ts';
-import { LivestockAnimal, LivestockGeneRow, LivestockSpecies } from './animal.ts';
+import { GeneLevel, LIVESTOCK_BASE, LIVESTOCK_GENES, geneMultiplier } from './livestockGenes.ts';
+import { LivestockAnimal, LivestockSpecies, ObservedCondition } from './animal.ts';
+import { CopyDist, GenotypeDist, inferHerdGenotypes, passedCopy } from './genotype.ts';
 
 /**
- * Stablehand sale price, from the community-measured formula:
+ * What the Livestock Vendor offers for an animal, in scrap:
  *
- *   price = 50 * type * genes * health * age
+ *   offer = 700 * type * genes * potential * health, at most 700
  *
- * - type: sheep 0.6, cattle 1
- * - genes: mean of the five gene multipliers, x0.7 when the animal is inbred
+ * - type: cattle 2/3, sheep 2/5
+ * - genes: mean gene multiplier over BOTH copies of every gene, so a hidden Bad copy costs
+ * - potential: how happy it was while growing up; without any, the vendor makes no offer
  * - health: 0.40 below 15% state, 0.70 at 47.5%, 1.00 from 80% up
- * - age: 1.00 up to half its lifespan, 0.75 at 75%, 0.50 at the end
  *
- * From a community infographic (2026-09-17); no official sale formula is published. The anchor
- * points are measured, the stretches between them are interpolated linearly, and the game
- * randomises the offer, so the result is an estimate, not a quote.
+ * Type, potential and genes reproduce every published offer for healthy animals (all Ok and
+ * all Good, at half and full potential). How a Bad gene or inbreeding lowers it follows from
+ * the same multipliers but is not published, and the health curve was measured before
+ * potential existed. The vendor also randomises his offers, so this is an estimate.
  */
 
-export const BASE_SALE_PRICE = 50;
-export const INBRED_GENE_FACTOR = 0.7;
-export const SPECIES_PRICE_FACTOR: Record<LivestockSpecies, number> = { cattle: 1, sheep: 0.6 };
+export const MAX_OFFER = 700;
+export const SPECIES_PRICE_FACTOR: Record<LivestockSpecies, number> = { cattle: 2 / 3, sheep: 2 / 5 };
+
+const COPY_LEVELS: GeneLevel[] = ['low', 'mid', 'high'];
 
 export interface SalePriceInput {
   species: LivestockSpecies;
-  row: LivestockGeneRow;
-  inbred: boolean;
+  /** Mean gene multiplier over both copies of every gene; see `copiesGeneFactor`. */
+  genes: number;
+  /** 0..1. */
+  potential: number;
   /** Needs/health state, 0..1. Defaults to full. */
   healthState?: number;
-  /** Fraction of its lifespan already lived, 0..1. Defaults to a young adult. */
-  ageLived?: number;
 }
 
 export interface SalePriceEstimate {
   price: number;
   /** Unrounded value, for comparisons. */
   exact: number;
-  factors: { type: number; genes: number; health: number; age: number };
+  factors: { type: number; genes: number; potential: number; health: number };
 }
 
 function clamp01(value: number): number {
@@ -62,48 +65,36 @@ export function healthFactor(healthState: number): number {
   ]);
 }
 
-export function ageFactor(ageLived: number): number {
-  return interpolate(clamp01(ageLived), [
-    [0.5, 1],
-    [0.75, 0.75],
-    [1, 0.5]
-  ]);
-}
-
-export function geneFactor(row: LivestockGeneRow, inbred: boolean): number {
-  let sum = 0;
-  LIVESTOCK_GENES.forEach((gene: LivestockGene, i) => {
-    sum += geneMultiplier(gene, row.levels[i] ?? null);
-  });
-  const mean = sum / LIVESTOCK_GENES.length;
-  return inbred ? mean * INBRED_GENE_FACTOR : mean;
+/** Mean multiplier of the copies, given the odds of each gene's copy being Bad, Ok or Good. */
+export function copiesGeneFactor(copies: CopyDist[], inbred: boolean): number {
+  const perGene = copies.map((odds, i) =>
+    COPY_LEVELS.reduce((sum, level, c) => sum + odds[c] * geneMultiplier(LIVESTOCK_GENES[i], level, inbred), 0)
+  );
+  return perGene.reduce((sum, value) => sum + value, 0) / perGene.length;
 }
 
 export function estimateSalePrice(input: SalePriceInput): SalePriceEstimate {
   const factors = {
     type: SPECIES_PRICE_FACTOR[input.species],
-    genes: geneFactor(input.row, input.inbred),
-    health: healthFactor(input.healthState ?? 1),
-    age: ageFactor(input.ageLived ?? 0)
+    genes: input.genes,
+    potential: clamp01(input.potential),
+    health: healthFactor(input.healthState ?? 1)
   };
-  const exact = BASE_SALE_PRICE * factors.type * factors.genes * factors.health * factors.age;
+  const exact = Math.min(MAX_OFFER, MAX_OFFER * factors.type * factors.genes * factors.potential * factors.health);
   return { price: Math.round(exact), exact, factors };
 }
 
 /** Animals grow up one hour after birth, and only grown animals can be sold. */
 export const ADULT_AGE_SECONDS = LIVESTOCK_BASE.growUpSeconds;
 
-/** Adult lifespan from the expressed Longevity gene (weaker when inbred). */
-export function lifespanSeconds(animal: LivestockAnimal): number {
-  return LIVESTOCK_BASE.lifespanHours * 3600 * geneMultiplier('L', animal.rows[0].levels[1] ?? null, animal.inbred);
-}
-
 export interface CurrentCondition {
   /** Age now, counted on from the last reading; null when never read. */
   ageSeconds: number | null;
-  /** Fraction of the lifespan lived, 0..1. */
-  ageLived: number | null;
   healthState: number | null;
+  /** 0..1; null when never read, or read before it was final. */
+  potential: number | null;
+  /** The potential was read while the animal was growing, and it has grown up since. */
+  potentialOutdated: boolean;
   isBaby: boolean | null;
   /** How old the reading is, ms. */
   readingAgeMs: number | null;
@@ -112,37 +103,61 @@ export interface CurrentCondition {
 /**
  * Where the animal stands now, from the last panel reading. Age keeps counting while the
  * player is away, so it is projected forward from when it was read; condition is not, as it
- * depends on care the app cannot see.
+ * depends on care the app cannot see. Potential moves until the animal is grown, so one read
+ * from a baby says nothing about the adult.
  */
 export function currentCondition(animal: LivestockAnimal, now: number = Date.now()): CurrentCondition {
   const observed = animal.observed;
-  if (!observed) return { ageSeconds: null, ageLived: null, healthState: null, isBaby: null, readingAgeMs: null };
+  if (!observed) return { ageSeconds: null, healthState: null, potential: null, potentialOutdated: false, isBaby: null, readingAgeMs: null };
   const elapsed = Math.max(0, now - observed.at);
   const ageSeconds = observed.ageSeconds === null ? null : observed.ageSeconds + elapsed / 1000;
+  const isBaby = ageSeconds === null ? null : ageSeconds < ADULT_AGE_SECONDS;
+  const potential = observed.potential ?? null;
+  const potentialOutdated =
+    potential !== null && isBaby === false && observed.ageSeconds !== null && observed.ageSeconds < ADULT_AGE_SECONDS;
   return {
     ageSeconds,
-    ageLived: ageSeconds === null ? null : Math.min(1, ageSeconds / lifespanSeconds(animal)),
     healthState: observed.overall,
-    isBaby: ageSeconds === null ? null : ageSeconds < ADULT_AGE_SECONDS,
+    potential: potentialOutdated ? null : potential,
+    potentialOutdated,
+    isBaby,
     readingAgeMs: elapsed
   };
 }
 
+/** The animal's reading brought up to `now`, as the base for changing part of it. */
+export function observedNow(animal: LivestockAnimal, now: number = Date.now()): ObservedCondition {
+  const { ageSeconds, healthState, potential } = currentCondition(animal, now);
+  return { ageSeconds, overall: healthState, potential, at: now };
+}
+
+/** A new reading of a recorded animal; what it could not read is carried over from the last. */
+export function mergeObserved(animal: LivestockAnimal, next: ObservedCondition): ObservedCondition {
+  const last = observedNow(animal, next.at);
+  const grownSince = last.ageSeconds !== null && last.ageSeconds < ADULT_AGE_SECONDS && (next.ageSeconds ?? 0) >= ADULT_AGE_SECONDS;
+  return {
+    ageSeconds: next.ageSeconds ?? last.ageSeconds,
+    overall: next.overall ?? last.overall,
+    potential: next.potential ?? (grownSince ? null : last.potential ?? null),
+    at: next.at
+  };
+}
+
 /**
- * Estimate from the animal's own (top) row. Health and age come from `conditions` when
- * given, else from the last reading, else full health and a young adult.
+ * Estimate for one animal. Health and potential come from `conditions` when given, else from
+ * the last reading, else full. A baby's potential is still filling up, so it counts as full. Pass its genotype from the whole herd when it is at hand: it
+ * knows the hidden copies better than the animal's own badges do.
  */
 export function estimateAnimalPrice(
   animal: LivestockAnimal,
-  conditions: { healthState?: number; ageLived?: number } = {},
-  now: number = Date.now()
+  conditions: { healthState?: number; potential?: number } = {},
+  genotype: GenotypeDist[] = inferHerdGenotypes([animal]).get(animal.id)!
 ): SalePriceEstimate {
-  const current = currentCondition(animal, now);
+  const current = currentCondition(animal);
   return estimateSalePrice({
     species: animal.species,
-    row: animal.rows[0],
-    inbred: animal.inbred,
-    healthState: conditions.healthState ?? current.healthState ?? undefined,
-    ageLived: conditions.ageLived ?? current.ageLived ?? undefined
+    genes: copiesGeneFactor(genotype.map(passedCopy), animal.inbred),
+    potential: conditions.potential ?? (current.isBaby ? 1 : current.potential ?? 1),
+    healthState: conditions.healthState ?? current.healthState ?? undefined
   });
 }

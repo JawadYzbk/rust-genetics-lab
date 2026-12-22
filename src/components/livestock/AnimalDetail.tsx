@@ -4,8 +4,8 @@ import EditIcon from '@mui/icons-material/Edit';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutlined';
 import { LivestockAnimal, animalKindLabel, displayName } from '../../domain/livestock/animal.ts';
 import { animalStats, formatDuration } from '../../domain/livestock/stats.ts';
-import { currentCondition, estimateAnimalPrice } from '../../domain/livestock/pricing.ts';
-import { LEVEL_LABEL, LIVESTOCK_GENES, LIVESTOCK_GENE_INFO, VENDOR_PRICES } from '../../domain/livestock/livestockGenes.ts';
+import { MAX_OFFER, currentCondition, estimateAnimalPrice } from '../../domain/livestock/pricing.ts';
+import { LEVEL_LABEL, LIVESTOCK_DATA_AS_OF, LIVESTOCK_GENES, LIVESTOCK_GENE_INFO, VENDOR_PRICES } from '../../domain/livestock/livestockGenes.ts';
 import { breedsTrue, hidesBad, inferHerdGenotypes } from '../../domain/livestock/genotype.ts';
 import { AnimalPortrait, ProductIcon, kindLabel } from './LivestockImages.tsx';
 import { SexIcon, SexQuickPick } from './SexIcon.tsx';
@@ -18,7 +18,7 @@ function sliderDefaults(animal: LivestockAnimal) {
   const current = currentCondition(animal);
   return {
     health: current.healthState === null ? 100 : Math.round(current.healthState * 100),
-    age: current.ageLived === null ? 25 : Math.round(current.ageLived * 100)
+    potential: current.potential === null || current.isBaby ? 100 : Math.round(current.potential * 100)
   };
 }
 
@@ -30,16 +30,16 @@ export const AnimalDetail: React.FC<{
   onSetSex: (sex: LivestockSex) => void;
 }> = ({ animal, herd, onEdit, onRemove, onSetSex }) => {
   const [health, setHealth] = useState(() => sliderDefaults(animal).health);
-  const [age, setAge] = useState(() => sliderDefaults(animal).age);
+  const [potential, setPotential] = useState(() => sliderDefaults(animal).potential);
   // A different animal, or a fresh reading of this one, resets the what-if sliders.
   useEffect(() => {
     const defaults = sliderDefaults(animal);
     setHealth(defaults.health);
-    setAge(defaults.age);
+    setPotential(defaults.potential);
   }, [animal.id, animal.observed?.at]);
   const current = currentCondition(animal);
   const genotype = inferHerdGenotypes(herd).get(animal.id);
-  const estimate = estimateAnimalPrice(animal, { healthState: health / 100, ageLived: age / 100 });
+  const estimate = estimateAnimalPrice(animal, { healthState: health / 100, potential: potential / 100 }, genotype);
   const stats = animalStats(animal);
   const mother = herd.find((a) => a.id === animal.motherId);
   const father = herd.find((a) => a.id === animal.fatherId);
@@ -82,7 +82,10 @@ export const AnimalDetail: React.FC<{
             {current.healthState !== null && (
               <Chip size="small" variant="outlined" label={`Overall ${Math.round(current.healthState * 100)}%`} />
             )}
-            {current.isBaby && <Chip size="small" color="info" label="Baby: sellable once 1h old" />}
+            {current.potential !== null && (
+              <Chip size="small" variant="outlined" label={`Potential ${Math.round(current.potential * 100)}%`} />
+            )}
+            {current.isBaby && <Chip size="small" color="info" label="Baby: grown at about 1h old" />}
             {current.readingAgeMs !== null && (
               <Typography variant="caption" sx={{ color: 'var(--gl-text-muted)', alignSelf: 'center' }}>
                 read {formatDuration(current.readingAgeMs / 1000)} ago
@@ -130,7 +133,7 @@ export const AnimalDetail: React.FC<{
           What these genes do
         </Typography>
         <Typography variant="caption" sx={{ color: 'var(--gl-text-muted)', display: 'block', mb: 1 }}>
-          From the genes the panel shows{animal.inbred ? ', weakened by inbreeding (every gene effect x0.7)' : ''}. Values checked against the game on 2 Oct 2026.
+          From the genes the panel shows{animal.inbred ? ', weakened by inbreeding (Good works as Ok, Ok falls halfway to Bad)' : ''}. Game data as of {LIVESTOCK_DATA_AS_OF}.
         </Typography>
         <Box sx={{ display: 'grid', gridTemplateColumns: 'auto 1fr auto auto', columnGap: 1.5, rowGap: 0.75, alignItems: 'center' }}>
           {stats.map((stat) => (
@@ -189,7 +192,7 @@ export const AnimalDetail: React.FC<{
 
       <Paper variant="outlined" sx={{ ...panelSx, p: { xs: 1.5, sm: 2 } }}>
         <Typography variant="overline" sx={{ color: 'var(--gl-text-muted)', fontWeight: 900 }}>
-          Stablehand sale estimate
+          Livestock Vendor offer
         </Typography>
         <Box sx={{ display: 'flex', alignItems: 'baseline', gap: 1 }}>
           <ProductIcon name="scrap" size={30} />
@@ -197,17 +200,30 @@ export const AnimalDetail: React.FC<{
             ~{estimate.price}
           </Typography>
           <Typography variant="body2" sx={{ color: 'var(--gl-text-secondary)' }}>
-            scrap (range 3-78)
+            {potential === 0 ? 'scrap: no potential, no offer' : 'scrap worth of items'}
           </Typography>
         </Box>
-        {animal.observed && (
+        {current.isBaby && (
           <Typography variant="caption" sx={{ color: 'var(--gl-text-secondary)', display: 'block' }}>
-            Health and age start from the last reading of the panel; move the sliders to try other values.
+            Still growing: this is what it could sell for once grown, if it is born to your herd and its potential reaches 100%.
+          </Typography>
+        )}
+        {animal.observed && !current.isBaby && (
+          <Typography variant="caption" sx={{ color: 'var(--gl-text-secondary)', display: 'block' }}>
+            Potential and health start from the last reading of the panel; move the sliders to try other values.
+          </Typography>
+        )}
+        {current.potential === null && !current.isBaby && (
+          <Typography variant="caption" sx={{ color: 'var(--gl-text-secondary)', display: 'block' }}>
+            {current.potentialOutdated
+              ? 'Its potential was read while it was still growing, so this assumes 100%. Scan it again for the final value.'
+              : 'Its potential has not been read, so this assumes 100%.'}
           </Typography>
         )}
         <Typography variant="caption" sx={{ color: 'var(--gl-text-muted)', display: 'block' }}>
-          50 x type {estimate.factors.type} x genes {estimate.factors.genes.toFixed(2)} x health{' '}
-          {estimate.factors.health.toFixed(2)} x age {estimate.factors.age.toFixed(2)}. The game randomises the actual offer.
+          {MAX_OFFER} x type {estimate.factors.type.toFixed(2)} x genes {estimate.factors.genes.toFixed(2)} x potential{' '}
+          {estimate.factors.potential.toFixed(2)} x health {estimate.factors.health.toFixed(2)}, at most {MAX_OFFER}. Hidden copies
+          count too, so genes is an average over what they could be. The game randomises the actual offer.
         </Typography>
         <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' }, gap: 2, mt: 1.5 }}>
           <Box>
@@ -218,14 +234,14 @@ export const AnimalDetail: React.FC<{
           </Box>
           <Box>
             <Typography variant="caption" sx={{ color: 'var(--gl-text-secondary)' }}>
-              Lifespan lived: {age}%
+              Potential: {potential}%
             </Typography>
-            <Slider size="small" value={age} min={0} max={100} onChange={(_, v) => setAge(v as number)} aria-label="Age" />
+            <Slider size="small" value={potential} min={0} max={100} onChange={(_, v) => setPotential(v as number)} aria-label="Potential" />
           </Box>
         </Box>
         <Typography variant="caption" sx={{ color: 'var(--gl-text-muted)' }}>
-          To sell, the animal must be grown, not pregnant, alive, and led by you to the Livestock Vendor. The vendor
-          sells bonded calves for {VENDOR_PRICES.calf} scrap and lambs for {VENDOR_PRICES.lamb}.
+          To sell, the animal must be grown, not pregnant, born to one of your animals (only those have potential), and led
+          by you to the Livestock Vendor. The vendor sells calves for {VENDOR_PRICES.calf} scrap and lambs for {VENDOR_PRICES.lamb}.
         </Typography>
       </Paper>
     </Stack>

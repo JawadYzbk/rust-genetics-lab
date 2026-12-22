@@ -1,27 +1,32 @@
-import { GeneLevel, LIVESTOCK_GENES } from './livestockGenes.ts';
+import { GeneLevel, LIVESTOCK_GENES, withoutLongevity } from './livestockGenes.ts';
 
 export type LivestockSpecies = 'cattle' | 'sheep';
 export type LivestockSex = 'male' | 'female' | 'unknown';
 
 /**
- * Colour of the sixth badge, which carries a number. Its meaning is not documented yet
- * (captures show 0 on pink, 2 on green, 4 on teal, 6 on purple, 10 on lime, 14 on blue), so it is stored exactly as
- * read and never interpreted.
+ * Colour of the last badge, which carries a number. Its meaning is not documented yet
+ * (captures show 0 on pink, 2 on green, 4 on teal, 6 on purple, 9 and 14 on blue, 10 on lime),
+ * so it is stored exactly as read and never interpreted.
  */
 export type MarkerColor = 'pink' | 'blue' | 'purple' | 'teal' | 'lime' | 'red' | 'green' | 'grey' | 'unknown';
 
 export interface LivestockGeneRow {
-  /** One level per gene in D, L, Y, F, H order; `null` where the badge could not be read. */
+  /** One level per gene in D, Y, F, H order; `null` where the badge could not be read. */
   levels: Array<GeneLevel | null>;
   marker: { value: number | null; color: MarkerColor };
 }
 
-/** AGE and CONDITIONS > OVERALL as last read from the game (or entered by hand). */
+/** AGE, POTENTIAL and CONDITIONS > OVERALL as last read from the game (or entered by hand). */
 export interface ObservedCondition {
   /** Age shown in the panel, in seconds, at `at`. */
   ageSeconds: number | null;
   /** Overall condition, 0..1. */
   overall: number | null;
+  /**
+   * How happy it was while growing up, 0..1; it multiplies what the animal sells for and locks
+   * in once grown. Missing on readings from before the game had it.
+   */
+  potential?: number | null;
   /** When it was read, ms since epoch. Age keeps counting from here. */
   at: number;
 }
@@ -32,9 +37,9 @@ export interface LivestockAnimal {
   species: LivestockSpecies;
   sex: LivestockSex;
   /**
-   * Badge rows exactly as the game draws them. The live panel shows one row; an earlier
-   * panel showed a large row over a small one, kept as `rows[1]`. `rows[0]` is always the
-   * animal's own genes.
+   * Badge rows as the game draws them. `rows[0]` is the dominant row, the genes the animal
+   * shows. `rows[1]`, when known, is its other copy of each: the panel has a recessive row for
+   * it, which reads "?" until revealed.
    */
   rows: LivestockGeneRow[];
   /** Set by the player; the game's own inbreeding indicator is not decoded yet. */
@@ -123,8 +128,9 @@ const CODE_MARKER: Record<string, MarkerColor> = {
 
 /**
  * Compact, stable text form of a row: one letter per gene (`r` red, `n` neutral, `g` green,
- * `?` unread), then the marker's value and colour. `rrgnn|0p` reads "D red, L red, Y green,
- * F neutral, H neutral, marker 0 pink". Used for de-duplicating scans and for export.
+ * `?` unread), then the marker's value and colour. `rgnn|0p` reads "D red, Y green,
+ * F neutral, H neutral, marker 0 pink". Codes with the old fifth gene still decode. Used for
+ * de-duplicating scans and for export.
  */
 export function encodeGeneRow(row: LivestockGeneRow): string {
   const genes = row.levels.map((level) => (level ? LEVEL_CODE[level] : '?')).join('');
@@ -133,12 +139,9 @@ export function encodeGeneRow(row: LivestockGeneRow): string {
 }
 
 export function decodeGeneRow(code: string): LivestockGeneRow | null {
-  const match = /^([rng?]{5})\|(\?|\d{1,3})([pbvtlrgn?])$/i.exec(code.trim());
+  const match = /^([rng?]{4,5})\|(\?|\d{1,3})([pbvtlrgn?])$/i.exec(code.trim());
   if (!match) return null;
-  const levels = match[1]
-    .toLowerCase()
-    .split('')
-    .map((ch) => (ch === '?' ? null : CODE_LEVEL[ch]));
+  const levels = withoutLongevity(match[1].toLowerCase().split('')).map((ch) => (ch === '?' ? null : CODE_LEVEL[ch]));
   return {
     levels,
     marker: {
@@ -151,6 +154,33 @@ export function decodeGeneRow(code: string): LivestockGeneRow | null {
 /** Every row; identical for two reads of the same animal's panel. */
 export function encodeAnimalGenes(rows: LivestockGeneRow[]): string {
   return rows.map(encodeGeneRow).join('/');
+}
+
+/** Could these be two reads of one row? A marker number that was not read rules nothing out. */
+function sameRow(a: LivestockGeneRow, b: LivestockGeneRow): boolean {
+  return (
+    a.levels.every((level, i) => level === b.levels[i]) &&
+    a.marker.color === b.marker.color &&
+    (a.marker.value === b.marker.value || a.marker.value === null || b.marker.value === null)
+  );
+}
+
+/** A scan may show fewer rows than are recorded: the panel hides the recessive one. */
+function sameGenes(recorded: LivestockGeneRow[], scanned: LivestockGeneRow[]): boolean {
+  return scanned.length <= recorded.length && scanned.every((row, i) => sameRow(recorded[i], row));
+}
+
+/**
+ * The rows to keep when a recorded animal is scanned again: the new ones, but what this scan
+ * could not see (a blurred marker number, the hidden row) stays as recorded.
+ */
+export function mergeScannedRows(recorded: LivestockGeneRow[], scanned: LivestockGeneRow[]): LivestockGeneRow[] {
+  return sameGenes(recorded, scanned)
+    ? recorded.map((row, i) => {
+        const value = scanned[i]?.marker.value ?? row.marker.value;
+        return { ...row, marker: { ...row.marker, value } };
+      })
+    : scanned;
 }
 
 export function countLevels(row: LivestockGeneRow): Record<GeneLevel | 'unknown', number> {
@@ -235,11 +265,16 @@ export function findScannedAnimal(
   scan: { rows: LivestockGeneRow[]; name: string | null; species: LivestockSpecies | null }
 ): LivestockAnimal | null {
   const sameSpecies = (a: LivestockAnimal) => !scan.species || a.species === scan.species;
-  const genes = encodeAnimalGenes(scan.rows);
+  // With several look-alikes, only an exact match can say which one this is.
+  const byGenes = (candidates: LivestockAnimal[]): LivestockAnimal | null => {
+    const genes = encodeAnimalGenes(scan.rows);
+    const alike = candidates.filter((a) => sameSpecies(a) && sameGenes(a.rows, scan.rows));
+    return alike.find((a) => encodeAnimalGenes(a.rows) === genes) ?? (alike.length === 1 ? alike[0] : null);
+  };
   if (scan.name) {
     const byName = herd.find((a) => a.gameName && sameSpecies(a) && namesMatch(a.gameName, scan.name!));
     if (byName) return byName;
-    return herd.find((a) => !a.gameName && sameSpecies(a) && encodeAnimalGenes(a.rows) === genes) ?? null;
+    return byGenes(herd.filter((a) => !a.gameName));
   }
-  return herd.find((a) => sameSpecies(a) && encodeAnimalGenes(a.rows) === genes) ?? null;
+  return byGenes(herd);
 }

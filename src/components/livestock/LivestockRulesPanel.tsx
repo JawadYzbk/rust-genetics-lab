@@ -4,8 +4,6 @@ import {
   BIOFUEL_SECONDS_PER_DUNG,
   GENE_LEVELS,
   GeneLevel,
-  HARDINESS_FULL_CONDITION,
-  INBRED_EFFECT,
   LEVEL_LABEL,
   LIVESTOCK_BASE as B,
   LivestockGene,
@@ -24,7 +22,6 @@ const dungPerHour = (level: GeneLevel) => 3600 / (B.dungIntervalSeconds / m('D',
 
 /** Gene effects at Bad / Ok / Good, from the same values the animal stats use. */
 const GENE_ROWS: Array<{ gene: LivestockGene; label: string; value: (level: GeneLevel) => string }> = [
-  { gene: 'L', label: 'Adult lifespan', value: (l) => formatDuration(B.lifespanHours * 3600 * m('L', l)) },
   { gene: 'Y', label: 'Milk per milking', value: (l) => String(milk(l)) },
   { gene: 'Y', label: 'Milk per hour', value: (l) => round1(milk(l) * fleecesPerHour(l)) },
   { gene: 'Y', label: 'Wool per fleece', value: (l) => String(Math.floor(B.woolPerFleece * m('Y', l) + 1e-9)) },
@@ -33,15 +30,18 @@ const GENE_ROWS: Array<{ gene: LivestockGene; label: string; value: (level: Gene
   { gene: 'F', label: 'Male breeding cooldown', value: (l) => formatDuration(B.maleBreedingCooldownSeconds / m('F', l)) },
   { gene: 'F', label: 'Female cooldown after birth', value: (l) => formatDuration(B.femaleCooldownAfterBirthSeconds / m('F', l)) },
   { gene: 'F', label: 'Twins chance', value: (l) => (l === 'high' ? `${B.goodFertilityTwinChance * 100}%` : '0%') },
-  { gene: 'H', label: 'Lowest need for full condition', value: (l) => `${Math.round(HARDINESS_FULL_CONDITION[l] * 100)}%` },
+  { gene: 'H', label: 'Food lasts (full to empty)', value: (l) => formatDuration(B.foodSeconds * m('H', l)) },
+  { gene: 'H', label: 'Water lasts (full to empty)', value: (l) => formatDuration(B.waterSeconds * m('H', l)) },
+  { gene: 'H', label: 'Pen floor for full room', value: (l) => `${round1(B.penFloorM2 / m('H', l))} m²` },
+  { gene: 'H', label: 'Pen floor that must be grass', value: (l) => `${Math.round((B.penGrassShare / m('H', l)) * 100)}%` },
+  { gene: 'H', label: 'Pen floor the sun must reach', value: (l) => `${Math.round((B.penSunShare / m('H', l)) * 100)}%` },
   { gene: 'D', label: 'Dung interval (adults)', value: (l) => formatDuration(B.dungIntervalSeconds / m('D', l)) }
 ];
 
 const TRUST_LADDER: Array<{ seconds: number; name: string; effect: string }> = [
-  { seconds: 5, name: 'Known', effect: 'Curious animals (about 1 in 5) start following you.' },
-  { seconds: 30, name: 'Tolerated', effect: 'A bull stops charging you.' },
-  { seconds: 300, name: 'Bonded', effect: 'Lead it, set a Tool Cupboard as its home. It is now tame for everyone.' },
-  { seconds: 900, name: 'Herd', effect: 'A bull defends you.' }
+  { seconds: 30, name: 'Neutral', effect: 'Adult males and mothers stop threatening you.' },
+  { seconds: 300, name: 'Trusted', effect: 'You can lead it, and it stays calm when milked or sheared.' },
+  { seconds: 900, name: 'Bonded', effect: 'Adults defend you when you are attacked. Owner only.' }
 ];
 
 /** The livestock rules in one place: taming, trust, gene values, inbreeding and dung. */
@@ -49,10 +49,10 @@ export const LivestockRulesPanel: React.FC = () => {
   const goodDungAdults = Math.ceil(3600 / BIOFUEL_SECONDS_PER_DUNG / dungPerHour('high') - 1e-9);
   return (
     <Stack spacing={1.5}>
-      <Section title="Taming">
-        An animal counts as <b>tame</b> once at least one player has spent <b>5 minutes</b> within 20 m of it. Until then it
-        does not grow up, breed, drop dung or give milk; a wild animal nobody bonds with stays frozen. Any calf or lamb grows
-        up in about <b>1 hour</b>, whatever its Longevity.
+      <Section title="Owning an animal">
+        An animal becomes <b>yours</b> when you buy it, when it eats from your trough, or when it is born to one of yours. Only
+        owned animals grow up, breed, drop dung, give milk and regrow wool. A calf or lamb grows up in about <b>1 hour</b>,
+        and adults never die of old age.
       </Section>
 
       <Section title="Trust (time spent within 20 m, per player)">
@@ -72,8 +72,8 @@ export const LivestockRulesPanel: React.FC = () => {
           ))}
         </Box>
         <Typography variant="caption" sx={{ display: 'block', mt: 1, color: 'var(--gl-text-muted)' }}>
-          Trust tops out at 16 minutes per player. Hitting an animal costs 1 minute of trust (30 s with the rest of its herd),
-          and for 45 s after you hurt it, its trust in you counts as zero.
+          Trust does not fade, and your own animals always have at least 5 minutes of it. Hitting an animal costs 1 minute of
+          trust (30 s with the rest of its herd), and for 45 s after you hurt it, it ignores your trust.
         </Typography>
       </Section>
 
@@ -105,10 +105,16 @@ export const LivestockRulesPanel: React.FC = () => {
       </Section>
 
       <Section title="Inbreeding">
-        An inbred animal&apos;s genes all work at <b>x{INBRED_EFFECT}</b>: an inbred Good sheep gives 11 wool instead of 16, an
-        inbred Good cow&apos;s milk rounds back to 1, and inbred lifespans are{' '}
-        {GENE_LEVELS.map((l) => formatDuration(B.lifespanHours * 3600 * geneMultiplier('L', l, true))).join(' / ')}. It still
-        passes its Good copies on.
+        An inbred animal&apos;s genes act weaker: <b>Good works as Ok, and Ok falls halfway to Bad</b>. An inbred Good sheep
+        gives {Math.floor(B.woolPerFleece * geneMultiplier('Y', 'high', true))} wool instead of{' '}
+        {Math.floor(B.woolPerFleece * m('Y', 'high'))}, and an inbred Ok animal drops dung every{' '}
+        {formatDuration(B.dungIntervalSeconds / geneMultiplier('D', 'mid', true))}. It still passes its Good copies on.
+      </Section>
+
+      <Section title="Potential">
+        How happy an animal was while growing up. It fills in 10 minutes while the animal is happy, drains in 15 while it is
+        not, and <b>locks in once grown</b>. What the animal sells for is multiplied by it. Only animals born to a mother have
+        any: wild and bought ones stay at 0%.
       </Section>
 
       <Section title="Dung and biofuel">
@@ -118,7 +124,9 @@ export const LivestockRulesPanel: React.FC = () => {
       </Section>
 
       <Section title="Selling">
-        The animal must be grown, not pregnant, alive, and led by you to the Livestock Vendor.
+        The animal must be grown, not pregnant, have some potential, and be led by you to the Livestock Vendor. He makes up to
+        three offers; after you turn them all down he will not buy that animal for 15 minutes. Hidden copies count, so a hidden
+        Bad gene lowers the offer.
       </Section>
     </Stack>
   );

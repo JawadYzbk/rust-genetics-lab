@@ -11,8 +11,10 @@ import {
   displayName,
   encodeAnimalGenes,
   findScannedAnimal,
+  mergeScannedRows,
   suggestAnimalName
 } from '../domain/livestock/animal.ts';
+import { mergeObserved } from '../domain/livestock/pricing.ts';
 import {
   IDLE_LIVESTOCK_SCAN_STATE,
   LivestockScanSession,
@@ -119,16 +121,17 @@ export const LivestockProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   }, []);
 
   const addScanned = useCallback(
-    (read: StableRead, observed: ObservedCondition | null, portrait: PortraitMatch | null, gameName: string | null) => {
+    (read: StableRead, observed: ObservedCondition | null, portrait: PortraitMatch | null, gameName: string | null, readSex: LivestockSex | null) => {
       const manual = kindRef.current;
       let species = manual.species;
       let sex = manual.sex;
       if (manual.auto && portrait) {
         species = portrait.species;
         // Calves, lambs and sheep share one portrait for both sexes, and an uncertain
-        // cow-or-calf says nothing about sex: the panel cannot tell.
+        // cow-or-calf says nothing about sex, so those rely on the symbol by the name.
         sex = (portrait.kind && portraitSex(portrait.kind)) ?? 'unknown';
       }
+      if (manual.auto && readSex) sex = readSex;
       const animal = createAnimal({
         species,
         sex,
@@ -161,21 +164,21 @@ export const LivestockProvider: React.FC<{ children: React.ReactNode }> = ({ chi
             species: event.portrait?.species ?? null
           });
           if (!existing) {
-            addScanned(event.read, event.observed, event.portrait, event.name);
+            addScanned(event.read, event.observed, event.portrait, event.name, event.sex);
             return;
           }
           // The same animal again: refresh it in place, never add a second copy.
-          const rows = rowsFromRead(event.read.rows);
+          const rows = mergeScannedRows(existing.rows, rowsFromRead(event.read.rows));
           const genesChanged = encodeAnimalGenes(rows) !== encodeAnimalGenes(existing.rows);
           const named = !existing.gameName && !!event.name;
-          const sexFromPortrait = event.portrait?.kind ? portraitSex(event.portrait.kind) : null;
+          const readSex = event.sex ?? (event.portrait?.kind ? portraitSex(event.portrait.kind) : null);
           const updated: LivestockAnimal = {
             ...existing,
             rows,
-            observed: event.observed ?? existing.observed,
+            observed: event.observed ? mergeObserved(existing, event.observed) : existing.observed,
             gameName: existing.gameName ?? event.name ?? undefined,
             name: named && /^(Cow|Bull|Calf|Cattle|Ewe|Ram|Sheep|Lamb) \d+$/.test(existing.name) ? event.name! : existing.name,
-            sex: existing.sex === 'unknown' && sexFromPortrait ? sexFromPortrait : existing.sex
+            sex: existing.sex === 'unknown' && readSex ? readSex : existing.sex
           };
           setHerd((current) => current.map((a) => (a.id === existing.id ? updated : a)));
           setSelectedId(existing.id);

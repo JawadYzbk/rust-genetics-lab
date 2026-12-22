@@ -4,7 +4,7 @@ import { GeneLevel, LEVEL_LABEL, LIVESTOCK_GENES, LIVESTOCK_GENE_INFO, cycleLeve
 import { LivestockGeneRow, MarkerColor } from '../../domain/livestock/animal.ts';
 
 /**
- * One row of livestock gene badges, drawn the way the game draws them: five lettered genes
+ * One row of livestock gene badges, drawn the way the game draws them: four lettered genes
  * whose colour is their quality, then the numbered marker badge.
  */
 
@@ -147,8 +147,8 @@ export const LivestockGeneBadges: React.FC<LivestockGeneBadgesProps> = ({
 };
 
 /**
- * All of an animal's rows, as the game shows them. The live panel has one row; animals
- * recorded from the earlier two-row panel show the second row smaller, columns aligned.
+ * All of an animal's rows, as the game shows them. The dominant row, and under it, smaller
+ * with columns aligned, the recessive row when the animal's other copies are known.
  */
 export const LivestockGenePanel: React.FC<{
   rows: LivestockGeneRow[];
@@ -167,7 +167,7 @@ export const LivestockGenePanel: React.FC<{
           size={index === 0 ? size : small}
           pitch={rows.length > 1 ? pitch : undefined}
           editable={editable}
-          ariaLabel={index === 0 ? 'Genes' : 'Second row genes'}
+          ariaLabel={index === 0 ? 'Genes' : 'Recessive genes'}
           onChange={(next) => onChange?.(rows.map((r, i) => (i === index ? next : r)))}
         />
       ))}

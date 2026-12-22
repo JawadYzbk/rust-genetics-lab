@@ -10,9 +10,9 @@ import {
 import { GLYPH_GRID_HEIGHT, GLYPH_GRID_WIDTH, GLYPH_TEMPLATES } from '../services/livestock/glyphTemplateData.ts';
 import { readLivestockPanel } from '../services/livestock/livestockPanelReader.ts';
 import { readMarkerDigit } from '../services/livestock/markerDigit.ts';
-import { readPanelConditions, readPanelName } from '../services/livestock/panelConditions.ts';
+import { readPanelConditions, readPanelName, readPanelSex } from '../services/livestock/panelConditions.ts';
 import { classifyPortrait, portraitSex } from '../services/livestock/portraitClassifier.ts';
-import { createAnimal, decodeGeneRow, namesMatch } from '../domain/livestock/animal.ts';
+import { createAnimal, decodeGeneRow, encodeGeneRow, namesMatch } from '../domain/livestock/animal.ts';
 import { currentCondition, estimateAnimalPrice } from '../domain/livestock/pricing.ts';
 import { RasterImage } from '../services/scanner/scannerTypes.ts';
 
@@ -136,14 +136,14 @@ describe('live panel, real capture', () => {
     const image = await loadFixture('livestock-desiree-panel-ui07', 355, 350);
     const read = readLivestockPanel(image, { readMarkerDigit });
     expect(read).not.toBeNull();
-    expect(read!.rows[0].levels).toEqual(['low', 'low', 'high', 'mid', 'mid']);
+    expect(read!.rows[0].levels).toEqual(['low', 'high', 'mid', 'mid']);
     expect(read!.rows[0].marker).toEqual({ value: 6, color: 'purple' });
-    expect(readPanelConditions(image, read!)).toEqual({ ageSeconds: 0, overall: 1 });
+    expect(readPanelConditions(image, read!)).toEqual({ ageSeconds: 0, overall: 1, potential: null });
   });
 });
 
 describe('age and condition in the sale estimate', () => {
-  const row = decodeGeneRow('nnnnn|6v')!;
+  const row = decodeGeneRow('nnnn|6v')!;
 
   it('counts age on from the reading and spots babies', () => {
     const at = 1_000_000;
@@ -153,19 +153,48 @@ describe('age and condition in the sale estimate', () => {
     expect(currentCondition(calf, at + 3_600_000).isBaby).toBe(false);
   });
 
-  it('prices from the reading: old and run-down sells for less', () => {
+  it('prices from the reading: low potential and run-down sells for less', () => {
     const at = 1_000_000;
-    const fresh = createAnimal({ rows: [row], observed: { ageSeconds: 3600, overall: 1, at } });
-    // 48h lifespan at an Ok gene: 36h lived is 75% -> age factor 0.75; 47.5% overall -> 0.7.
-    const old = createAnimal({ rows: [row], observed: { ageSeconds: 36 * 3600, overall: 0.475, at } });
-    expect(estimateAnimalPrice(fresh, {}, at).price).toBe(50);
-    expect(estimateAnimalPrice(old, {}, at).exact).toBeCloseTo(50 * 0.75 * 0.7);
+    const fresh = createAnimal({ rows: [row], observed: { ageSeconds: 3600, overall: 1, potential: 1, at } });
+    const worse = createAnimal({ rows: [row], observed: { ageSeconds: 3600, overall: 0.475, potential: 0.5, at } });
+    const full = estimateAnimalPrice(fresh).exact;
+    expect(estimateAnimalPrice(worse).exact).toBeCloseTo(full * 0.5 * 0.7);
+    // Explicit what-if values override the reading; age no longer matters.
+    expect(estimateAnimalPrice(worse, { healthState: 1, potential: 1 }).exact).toBeCloseTo(full);
+  });
+});
+
+describe('the four-gene panel, real captures', () => {
+  // 1440p captures of the new engine, scaled to the 1080p the scanner works at.
+  const panels = [
+    { file: 'livestock-tim-four-genes', code: 'nngn|4t', name: 'Tim', sex: 'male', age: 25, overall: 0.97, species: 'cattle' },
+    { file: 'livestock-clara-four-genes', code: 'grnr|14b', name: 'Clara', sex: 'female', age: 29, overall: 0.79, species: 'cattle' },
+    { file: 'livestock-jewel-four-genes', code: 'nnng|9b', name: 'Jewel', sex: 'female', age: 53, overall: 0.97, species: 'sheep' },
+    { file: 'livestock-caleb-four-genes', code: 'ngnn|2g', name: 'Caleb', sex: 'male', age: 65, overall: 0.93, species: 'sheep' }
+  ];
+
+  it.each(panels)('reads everything on $name', async (panel) => {
+    const image = await loadFixture(panel.file, 380, 556);
+    const read = readLivestockPanel(image, { readMarkerDigit })!;
+    expect(read).not.toBeNull();
+    // One row: the recessive "?" badges are never taken for genes.
+    expect(read.rows.map(encodeGeneRow)).toEqual([panel.code]);
+    expect(readPanelConditions(image, read)).toEqual({ ageSeconds: panel.age, overall: panel.overall, potential: 0 });
+    expect(readPanelName(image, read)?.text).toBe(panel.name);
+    expect(readPanelSex(image, read)).toBe(panel.sex);
+    expect(classifyPortrait(image, read)?.species).toBe(panel.species);
   });
 
-  it('lets explicit what-if values override the reading', () => {
-    const at = 1_000_000;
-    const old = createAnimal({ rows: [row], observed: { ageSeconds: 36 * 3600, overall: 0.475, at } });
-    expect(estimateAnimalPrice(old, { healthState: 1, ageLived: 0 }, at).price).toBe(50);
+  it('finds no animal in the recessive row alone', async () => {
+    const image = await loadFixture('livestock-jewel-four-genes', 380, 556);
+    const { top } = readLivestockPanel(image)!;
+    // Paint the dominant row out with the panel's own colour.
+    for (let y = Math.floor(top.cy - top.diameter * 0.6); y <= top.cy + top.diameter * 0.6; y++) {
+      for (let x = Math.floor(top.badges[0].cx - top.diameter); x < image.width - 8; x++) {
+        image.data.set([45, 43, 38], (y * image.width + x) * 4);
+      }
+    }
+    expect(readLivestockPanel(image)).toBeNull();
   });
 });
 

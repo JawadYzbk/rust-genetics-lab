@@ -1,6 +1,6 @@
 import { GeneLevel, LIVESTOCK_GENES, geneMultiplier } from './livestockGenes.ts';
 import { LivestockAnimal, LivestockSex } from './animal.ts';
-import { BASE_SALE_PRICE, SPECIES_PRICE_FACTOR } from './pricing.ts';
+import { copiesGeneFactor, estimateSalePrice } from './pricing.ts';
 import {
   GenotypeDist,
   HerdGenotypes,
@@ -8,6 +8,7 @@ import {
   expressedLevels,
   inferHerdGenotypes,
   offspringGenotype,
+  passedCopy,
   WILD_GENOTYPE
 } from './genotype.ts';
 
@@ -38,13 +39,13 @@ export interface PairSuggestion {
   female: LivestockAnimal;
   /** Expected gene factor of the newborn (mean expected multiplier). */
   expectedGeneFactor: number;
-  /** Expected sale value of the newborn as a young adult at full condition. */
+  /** Expected offer for the newborn once grown, at full potential and condition. */
   expectedValue: number;
   /** Chance every gene shows Good. */
   allHighChance: number;
   /** Chance no gene shows Bad. */
   noLowChance: number;
-  /** Chance of a god clone: all ten copies Good. */
+  /** Chance of a god clone: all eight copies Good. */
   godCloneChance: number;
   /** Genes where the newborn can show Good at all. */
   genesWithHighSource: number;
@@ -142,14 +143,13 @@ export function evaluatePair(
   const femaleDists = genotypes.get(female.id) ?? LIVESTOCK_GENES.map(() => WILD_GENOTYPE);
   const perGene = LIVESTOCK_GENES.map((_, i) => geneOutlook(i, femaleDists[i], maleDists[i], inbred));
   const meanMultiplier = perGene.reduce((sum, g) => sum + g.expectedMultiplier, 0) / perGene.length;
-  // Inbred multipliers already carry the x0.7 the sale formula applies to inbred animals.
-  const saleFactor = meanMultiplier;
+  const childCopies = LIVESTOCK_GENES.map((_, i) => passedCopy(offspringGenotype(femaleDists[i], maleDists[i])));
 
   return {
     male,
     female,
     expectedGeneFactor: meanMultiplier,
-    expectedValue: BASE_SALE_PRICE * SPECIES_PRICE_FACTOR[male.species] * saleFactor,
+    expectedValue: estimateSalePrice({ species: male.species, genes: copiesGeneFactor(childCopies, inbred), potential: 1 }).exact,
     allHighChance: perGene.reduce((p, g) => p * g.high, 1),
     noLowChance: perGene.reduce((p, g) => p * (1 - g.low), 1),
     godCloneChance: perGene.reduce((p, g) => p * g.breedsTrue, 1),

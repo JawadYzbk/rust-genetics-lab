@@ -1,4 +1,4 @@
-import { GeneLevel } from '../../domain/livestock/livestockGenes.ts';
+import { GeneLevel, LIVESTOCK_GENES, withoutLongevity } from '../../domain/livestock/livestockGenes.ts';
 import { LivestockGeneRow, MarkerColor } from '../../domain/livestock/animal.ts';
 import { RasterImage } from '../scanner/scannerTypes.ts';
 import { classifyGlyph } from './panelText.ts';
@@ -7,10 +7,13 @@ import { extractMarkerGlyph } from './markerDigit.ts';
 /**
  * Finds and reads the livestock gene panel in a frame.
  *
- * The panel is two rows of six round badges: a large top row and a smaller row under it,
- * columns aligned. In each row the first five badges are the genes D, L, Y, F, H -- the
- * letter never changes, the badge colour is the gene's quality -- and the sixth carries a
- * number on a pink or blue badge.
+ * The panel shows a row of five round badges: the genes D, Y, F, H -- the letter never
+ * changes, the badge colour is the gene's quality -- then a number on a badge of any other
+ * colour. The smaller recessive row under it reads "?" throughout and is not read: a "?" badge
+ * is grey, and taking it for a gene would record hidden copies as Ok.
+ *
+ * Until November 2026 there was a fifth gene, L, second in the row. Those six-badge panels
+ * (one row, or a large row over a smaller one) are still read, and L is dropped.
  *
  * Reading letters is deliberately not part of this. On a real capture the badge letters are
  * four or five pixels tall and fall apart under any threshold, while the badge colours are
@@ -19,9 +22,9 @@ import { extractMarkerGlyph } from './markerDigit.ts';
  * 1. collects badge candidates two ways: saturated discs (red, green, pink, blue), and
  *    "a bright mark on a flat ring" for the neutral badges, which are too dark to find by
  *    colour against the panel,
- * 2. fits evenly spaced rows of six through them, probing the gaps for badges the first
+ * 2. fits evenly spaced rows of five or six through them, probing the gaps for badges the first
  *    pass missed,
- * 3. pairs a large row with a smaller row directly beneath it, and
+ * 3. checks the letters that only an animal's row has, and
  * 4. samples each badge's ring colour.
  *
  * Pure: plain RGBA in, plain data out, so it is tested with synthetic and real pixels.
@@ -54,7 +57,7 @@ export interface LivestockRowRead {
 }
 
 export interface LivestockPanelRead {
-  /** The animal's own row. The live panel shows only this one. */
+  /** The animal's own row: five badges, or six on a panel from before November 2026. */
   top: LivestockRowRead;
   /** The smaller second row of the earlier two-row panel, when present. */
   bottom: LivestockRowRead | null;
@@ -76,8 +79,10 @@ export const DEFAULT_LIVESTOCK_READER_OPTIONS: LivestockReaderOptions = {
   maxDiameterFraction: 0.12
 };
 
-const BADGES_PER_ROW = 6;
-const GENES_PER_ROW = 5;
+/** The current row: D, Y, F, H and the marker. */
+const BADGES_PER_ROW = LIVESTOCK_GENES.length + 1;
+/** The row before November 2026, which had L after D. */
+const OLD_BADGES_PER_ROW = BADGES_PER_ROW + 1;
 
 interface Candidate {
   cx: number;
@@ -548,7 +553,7 @@ function median(values: number[]): number {
  * All plausible evenly spaced runs through the candidates. A run is anchored on a pair of
  * neighbours, which fixes the pitch; every other slot is then looked up on that pitch.
  */
-function fitRows(candidates: Candidate[]): RowFit[] {
+function fitRows(candidates: Candidate[], slotCount: number): RowFit[] {
   const fits: RowFit[] = [];
   const seen = new Set<string>();
 
@@ -565,8 +570,8 @@ function fitRows(candidates: Candidate[]): RowFit[] {
         const pitch = (b.cx - a.cx) / span;
         if (pitch < d * 1.05 || pitch > d * 2.6) continue;
 
-        // Try every placement of `a` within a six-slot row.
-        for (let aSlot = 0; aSlot + span < BADGES_PER_ROW; aSlot++) {
+        // Try every placement of `a` within the row.
+        for (let aSlot = 0; aSlot + span < slotCount; aSlot++) {
           const startX = a.cx - aSlot * pitch;
           const key = `${Math.round(startX / 2)}:${Math.round(a.cy / 2)}:${Math.round(pitch)}`;
           if (seen.has(key)) continue;
@@ -574,7 +579,7 @@ function fitRows(candidates: Candidate[]): RowFit[] {
 
           const slots: Array<Candidate | null> = [];
           let detected = 0;
-          for (let s = 0; s < BADGES_PER_ROW; s++) {
+          for (let s = 0; s < slotCount; s++) {
             const x = startX + s * pitch;
             let best: Candidate | null = null;
             let bestDist = Infinity;
@@ -610,7 +615,7 @@ function fitRows(candidates: Candidate[]): RowFit[] {
 
 function readRow(image: RasterImage, lum: Lum, fit: RowFit): LivestockRowRead | null {
   const badges: LivestockBadgeRead[] = [];
-  for (let s = 0; s < BADGES_PER_ROW; s++) {
+  for (let s = 0; s < fit.slots.length; s++) {
     const found = fit.slots[s];
     const cx = found ? found.cx : fit.startX + s * fit.pitch;
     const cy = found ? found.cy : fit.cy;
@@ -639,27 +644,56 @@ function readRow(image: RasterImage, lum: Lum, fit: RowFit): LivestockRowRead | 
  * Panel
  * ------------------------------------------------------------------ */
 
+const geneBadges = (row: LivestockRowRead) => row.badges.slice(0, -1);
+const markerBadge = (row: LivestockRowRead) => row.badges[row.badges.length - 1];
+
 function rowToGenes(row: LivestockRowRead, markerValue: number | null): LivestockGeneRow {
   return {
-    levels: row.badges.slice(0, GENES_PER_ROW).map((badge) => hueToLevel(badge.hue)),
-    marker: { value: markerValue, color: hueToMarker(row.badges[GENES_PER_ROW].hue) }
+    levels: withoutLongevity(geneBadges(row).map((badge) => hueToLevel(badge.hue))),
+    marker: { value: markerValue, color: hueToMarker(markerBadge(row).hue) }
   };
 }
 
 /** Gene badges that are not a gene colour; a real panel has none, or one misread at most. */
 function strayGeneHues(row: LivestockRowRead): number {
-  return row.badges.slice(0, GENES_PER_ROW).filter((b) => !GENE_HUES.has(b.hue)).length;
+  return geneBadges(row).filter((b) => !GENE_HUES.has(b.hue)).length;
 }
 
 /**
- * Is this six-badge row an animal's, not a plant clone's? Any neutral (grey) badge settles
+ * Is this five-badge row an animal's? Its marker is always coloured, which the recessive
+ * row's grey "?" is not. D and F then settle it: neither exists in plant genetics. Where the
+ * letters are too small to read, the row must at least stand alone, since any five badges in
+ * a row of six fit just as well, and carry a colour no plant gene has.
+ */
+function isCurrentRow(image: RasterImage, lum: Lum, row: LivestockRowRead): boolean {
+  const marker = markerBadge(row).hue;
+  if (marker === 'unknown' || marker === 'grey') return false;
+  let yes = 0;
+  for (const [slot, letter] of [[0, 'D'], [2, 'F']] as const) {
+    const glyph = extractMarkerGlyph(image, row.badges[slot]);
+    if (!glyph || glyph.height < 7) continue;
+    const match = classifyGlyph({ ...glyph, x0: 0, y0: 0 }, 'DLFGHYWX');
+    if (match?.char === letter) yes++;
+    else if (match && match.margin > 0.03) return false;
+  }
+  if (yes === 2) return true;
+  const { cx } = row.badges[0];
+  for (const slot of [-1, row.badges.length]) {
+    if (probeBadge(image, lum, cx + slot * row.pitch, row.cy, row.diameter)) return false;
+  }
+  const plantLike = (hue: BadgeHue) => hue === 'red' || hue === 'green';
+  return yes > 0 || !row.badges.every((b) => plantLike(b.hue));
+}
+
+/**
+ * Is this older six-badge row an animal's, not a plant clone's? Any neutral (grey) badge settles
  * it: plant genes are only ever red or green. Otherwise the letters decide. An animal's
  * second and fourth badges are always L and F, and neither letter exists in plant genetics
  * (G, H, Y, W, X), so reading those two is enough. Letters too small to read leave the
  * question open; the row is then accepted only if its marker is not a gene colour.
  */
 function looksLikeLivestockRow(image: RasterImage, row: LivestockRowRead): boolean {
-  if (row.badges.slice(0, GENES_PER_ROW).some((b) => b.hue === 'grey')) return true;
+  if (geneBadges(row).some((b) => b.hue === 'grey')) return true;
   let yes = 0;
   let no = 0;
   for (const [slot, letter] of [[1, 'L'], [3, 'F']] as const) {
@@ -672,13 +706,13 @@ function looksLikeLivestockRow(image: RasterImage, row: LivestockRowRead): boole
   }
   if (no > 0) return false;
   if (yes > 0) return true;
-  const marker = row.badges[GENES_PER_ROW].hue;
+  const marker = markerBadge(row).hue;
   return marker !== 'red' && marker !== 'green';
 }
 
 function rowBounds(row: LivestockRowRead) {
   const first = row.badges[0];
-  const last = row.badges[BADGES_PER_ROW - 1];
+  const last = markerBadge(row);
   const r = row.diameter / 2;
   return { x0: first.cx - r, y0: row.cy - r, x1: last.cx + r, y1: row.cy + r };
 }
@@ -689,14 +723,14 @@ export interface ReadPanelOptions extends Partial<LivestockReaderOptions> {
 }
 
 /**
- * Finds the gene panel. Two shapes are accepted:
+ * Finds the gene panel. The current five-badge row is looked for first; only without one are
+ * the older six-badge shapes tried:
  *
- * - one row of six (the live panel): five badges in gene colours, then the numbered marker
- *   in any colour.
- * - two rows (an earlier panel): a large row over a smaller one on the same pitch.
+ * - one row of six: five badges in gene colours, then the numbered marker in any colour.
+ * - two rows of six: a large row over a smaller one on the same pitch.
  *
- * The candidate with the most directly detected badges wins, so a two-row panel is never
- * reported as just its top row.
+ * Among those, the candidate with the most directly detected badges wins, so a two-row panel
+ * is never reported as just its top row.
  */
 export function readLivestockPanel(
   image: RasterImage,
@@ -709,7 +743,28 @@ export function readLivestockPanel(
   const candidates = collectCandidates(image, lum, opts);
   if (candidates.length < 3) return null;
 
-  const fits = fitRows(candidates).sort((x, y) => y.detected - x.detected);
+  const byDetected = (x: RowFit, y: RowFit) => y.detected - x.detected;
+  for (const fit of fitRows(candidates, BADGES_PER_ROW).sort(byDetected)) {
+    const row = readRow(image, lum, fit);
+    if (!row || strayGeneHues(row) > 1 || !isCurrentRow(image, lum, row)) continue;
+    const confidence = Math.max(0, (fit.detected / BADGES_PER_ROW) * 0.6 + 0.4 - strayGeneHues(row) * 0.15);
+    const value = options.readMarkerDigit?.(image, markerBadge(row)) ?? null;
+    const box = rowBounds(row);
+    return {
+      top: row,
+      bottom: null,
+      rows: [rowToGenes(row, value)],
+      confidence,
+      bounds: {
+        x0: Math.max(0, Math.floor(box.x0)),
+        y0: Math.max(0, Math.floor(box.y0)),
+        x1: Math.min(image.width, Math.ceil(box.x1)),
+        y1: Math.min(image.height, Math.ceil(box.y1))
+      }
+    };
+  }
+
+  const fits = fitRows(candidates, OLD_BADGES_PER_ROW).sort(byDetected);
   if (fits.length === 0) return null;
 
   const rowCache = new Map<RowFit, LivestockRowRead | null>();
@@ -733,18 +788,18 @@ export function readLivestockPanel(
     if (score > bestScore()) found.best = { top, bottom, score, confidence };
   };
 
-  // One row: the live panel.
+  // One row.
   for (const fit of fits) {
     if (fit.detected + 1 < bestScore()) break;
     const row = readCached(fit);
     if (!row) continue;
-    if (row.badges[GENES_PER_ROW].hue === 'unknown') continue;
+    if (markerBadge(row).hue === 'unknown') continue;
     if (strayGeneHues(row) > 1) continue;
     if (!looksLikeLivestockRow(image, row)) continue;
-    consider(row, null, fit.detected, BADGES_PER_ROW);
+    consider(row, null, fit.detected, OLD_BADGES_PER_ROW);
   }
 
-  // Two rows: the earlier panel.
+  // Two rows.
   for (const top of fits) {
     for (const bottom of fits) {
       if (bottom === top) continue;
@@ -762,15 +817,15 @@ export function readLivestockPanel(
       const bottomRow = topRow ? readCached(bottom) : null;
       if (!topRow || !bottomRow) continue;
       if (strayGeneHues(topRow) + strayGeneHues(bottomRow) > 2) continue;
-      consider(topRow, bottomRow, detected, BADGES_PER_ROW * 2);
+      consider(topRow, bottomRow, detected, OLD_BADGES_PER_ROW * 2);
     }
   }
 
   if (!found.best) return null;
   const { top, bottom, confidence } = found.best;
   const read = options.readMarkerDigit;
-  const rows = [rowToGenes(top, read ? read(image, top.badges[GENES_PER_ROW]) : null)];
-  if (bottom) rows.push(rowToGenes(bottom, read ? read(image, bottom.badges[GENES_PER_ROW]) : null));
+  const rows = [rowToGenes(top, read ? read(image, markerBadge(top)) : null)];
+  if (bottom) rows.push(rowToGenes(bottom, read ? read(image, markerBadge(bottom)) : null));
 
   const topBox = rowBounds(top);
   const bottomBox = bottom ? rowBounds(bottom) : topBox;
@@ -797,7 +852,7 @@ export function inspectLivestockFrame(image: RasterImage, options: Partial<Lives
   const t1 = performance.now();
   const candidates = collectCandidates(image, lum, opts);
   const t2 = performance.now();
-  const fits = fitRows(candidates);
+  const fits = fitRows(candidates, BADGES_PER_ROW);
   const t3 = performance.now();
   return { coloured, candidates, fits, timings: { coloured: t1 - t0, candidates: t2 - t1, rows: t3 - t2 } };
 }

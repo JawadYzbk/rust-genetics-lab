@@ -8,7 +8,7 @@ import {
   createVideoFrameSource
 } from '../scanner/vision/captureFrameSource.ts';
 import type { LivestockReaderRequest, LivestockReaderResponse } from '../../workers/livestockReader.worker.ts';
-import { PanelConditions, readPanelConditions, readPanelName } from './panelConditions.ts';
+import { PanelConditions, readPanelConditions, readPanelName, readPanelSex } from './panelConditions.ts';
 import { PortraitMatch, classifyPortrait } from './portraitClassifier.ts';
 
 /**
@@ -28,12 +28,14 @@ export interface LivestockScanState {
   error: string | null;
   /** Most recent per-frame read, confirmed or not; null while no panel is in view. */
   live: LivestockPanelRead | null;
-  /** AGE and OVERALL from the same frame. */
+  /** AGE, POTENTIAL and OVERALL from the same frame. */
   liveConditions: PanelConditions | null;
   /** Which animal the header portrait shows, when it could tell. */
   livePortrait: PortraitMatch | null;
   /** The animal's in-game name, when it could be read. */
   liveName: string | null;
+  /** From the symbol beside the name. */
+  liveSex: 'male' | 'female' | null;
   /** Size of the analysed frame, so overlays can map read coordinates onto a preview. */
   frameSize: { width: number; height: number } | null;
   /** Milliseconds the reader spent on the last frame. */
@@ -42,7 +44,7 @@ export interface LivestockScanState {
 
 export type LivestockScanEvent =
   | { type: 'state'; state: LivestockScanState }
-  | { type: 'confirmed'; read: StableRead; observed: ObservedCondition | null; portrait: PortraitMatch | null; name: string | null }
+  | { type: 'confirmed'; read: StableRead; observed: ObservedCondition | null; portrait: PortraitMatch | null; name: string | null; sex: 'male' | 'female' | null }
   | { type: 'lost' };
 
 export const IDLE_LIVESTOCK_SCAN_STATE: LivestockScanState = {
@@ -53,6 +55,7 @@ export const IDLE_LIVESTOCK_SCAN_STATE: LivestockScanState = {
   liveConditions: null,
   livePortrait: null,
   liveName: null,
+  liveSex: null,
   frameSize: null,
   lastReadMs: 0
 };
@@ -241,7 +244,7 @@ export class LivestockScanSession {
       });
       this.worker.onmessage = (event: MessageEvent<LivestockReaderResponse>) => {
         this.workerBusy = false;
-        this.handleRead(event.data.read, event.data.conditions, event.data.portrait, event.data.name, event.data.elapsedMs);
+        this.handleRead(event.data.read, event.data.conditions, event.data.portrait, event.data.name, event.data.sex, event.data.elapsedMs);
       };
       this.worker.onerror = () => {
         // Fall back to reading on the main thread, at the same cadence.
@@ -318,7 +321,8 @@ export class LivestockScanSession {
       const conditions = read ? readPanelConditions(raster, read) : null;
       const portrait = read ? classifyPortrait(raster, read) : null;
       const name = read ? readPanelName(raster, read)?.text ?? null : null;
-      this.handleRead(read, conditions, portrait, name, performance.now() - started);
+      const sex = read ? readPanelSex(raster, read) : null;
+      this.handleRead(read, conditions, portrait, name, sex, performance.now() - started);
     }
   }
 
@@ -327,6 +331,7 @@ export class LivestockScanSession {
     conditions: PanelConditions | null,
     portrait: PortraitMatch | null,
     name: string | null,
+    sex: 'male' | 'female' | null,
     elapsedMs: number
   ): void {
     if (this.state.status !== 'scanning') return;
@@ -334,12 +339,12 @@ export class LivestockScanSession {
     // Keep the last confident portrait while the same panel stays in view: one blurred frame
     // should not forget what the animal is.
     const keptPortrait = portrait ?? (read ? this.state.livePortrait : null);
-    this.setState({ live: read, liveConditions: conditions, livePortrait: keptPortrait, liveName: name, lastReadMs: elapsedMs });
+    this.setState({ live: read, liveConditions: conditions, livePortrait: keptPortrait, liveName: name, liveSex: sex, lastReadMs: elapsedMs });
 
     const event = this.stabilizer.push(read ? { rows: read.rows, confidence: read.confidence, name } : null, performance.now());
     if (!event) return;
     if (event.type === 'confirmed') {
-      this.onEvent({ ...event, observed: conditions ? { ...conditions, at: Date.now() } : null, portrait: keptPortrait, name });
+      this.onEvent({ ...event, observed: conditions ? { ...conditions, at: Date.now() } : null, portrait: keptPortrait, name, sex });
     } else {
       this.onEvent(event);
     }

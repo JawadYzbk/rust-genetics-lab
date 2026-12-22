@@ -279,13 +279,18 @@ export function groupWords(glyphs: BinaryGlyph[]): BinaryGlyph[][] {
 
 const DIGITS = '0123456789';
 
+/** A close call between two digits, on a shape that fits neither well, is a coin toss. */
+function isDoubtful(match: GlyphMatch): boolean {
+  return match.margin < 0.01 || (match.score < 0.7 && match.margin < 0.05);
+}
+
 /** A run of digit glyphs as a number, or null when any of them is unconvincing. */
 export function readDigits(glyphs: BinaryGlyph[], minScore = 0.6): number | null {
   if (glyphs.length === 0 || glyphs.length > 4) return null;
   let text = '';
   for (const glyph of glyphs) {
     const match = classifyGlyph(glyph, DIGITS);
-    if (!match || match.score < minScore) return null;
+    if (!match || match.score < minScore || isDoubtful(match)) return null;
     text += match.char;
   }
   return Number(text);
@@ -305,10 +310,42 @@ const UNIT_SECONDS: Record<string, number> = {
 const UNIT_LETTERS = Object.keys(UNIT_SECONDS).join('');
 
 /**
- * "0 SECONDS", "12 MINUTES", "1 HOUR 5 MINUTES" ... as seconds. Each unit word is known from
- * its first letter alone, which is all that needs reading.
+ * An age as seconds, either as the panel writes it now ("25s", "1m5s", "2h10m") or in words
+ * as it used to ("0 SECONDS", "1 HOUR 5 MINUTES").
  */
 export function readAgeSeconds(glyphs: BinaryGlyph[]): number | null {
+  return readCompactAge(glyphs) ?? readWordedAge(glyphs);
+}
+
+/** "1m5s": every number is followed by its unit's small letter. */
+function readCompactAge(glyphs: BinaryGlyph[]): number | null {
+  if (glyphs.length < 2 || glyphs.length > 12) return null;
+  const tallest = Math.max(...glyphs.map((g) => g.height));
+  let total = 0;
+  let digits: BinaryGlyph[] = [];
+  let lastUnit = Infinity;
+  for (const glyph of glyphs) {
+    // s and m only reach the x-height, which is what tells an s from a 5.
+    const small = glyph.height < tallest * 0.88;
+    const match = classifyGlyph(glyph, small ? 'sm' : DIGITS + 'hd');
+    if (!match) return null;
+    if (DIGITS.includes(match.char)) {
+      digits.push(glyph);
+      continue;
+    }
+    const value = readDigits(digits);
+    const unit = { s: 1, m: 60, h: 3600, d: 86400 }[match.char]!;
+    // Units only ever get smaller, and each needs a number.
+    if (value === null || unit >= lastUnit) return null;
+    total += value * unit;
+    lastUnit = unit;
+    digits = [];
+  }
+  return digits.length === 0 ? total : null;
+}
+
+/** Each unit word is known from its first letter alone, which is all that needs reading. */
+function readWordedAge(glyphs: BinaryGlyph[]): number | null {
   const words = groupWords(glyphs);
   let total = 0;
   let pending: number | null = null;

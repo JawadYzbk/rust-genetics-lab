@@ -9,7 +9,7 @@
 
 import { readLivestockPanel, LivestockPanelRead, LivestockRowRead } from '../services/livestock/livestockPanelReader.ts';
 import { readMarkerDigit } from '../services/livestock/markerDigit.ts';
-import { PanelConditions, readPanelConditions, readPanelName } from '../services/livestock/panelConditions.ts';
+import { PanelConditions, readPanelConditions, readPanelName, readPanelSex } from '../services/livestock/panelConditions.ts';
 import { PortraitMatch, classifyPortrait } from '../services/livestock/portraitClassifier.ts';
 
 export interface LivestockReaderRequest {
@@ -24,12 +24,14 @@ export interface LivestockReaderRequest {
 export interface LivestockReaderResponse {
   id: number;
   read: LivestockPanelRead | null;
-  /** AGE and OVERALL from the same frame, when the panel has them. */
+  /** AGE, POTENTIAL and OVERALL from the same frame, when the panel has them. */
   conditions: PanelConditions | null;
   /** Which animal, from the header portrait. */
   portrait: PortraitMatch | null;
   /** The animal's in-game name, when it could be read. */
   name: string | null;
+  /** From the symbol beside the name. */
+  sex: 'male' | 'female' | null;
   elapsedMs: number;
   /** True when the hint region was enough. */
   fromHint: boolean;
@@ -105,6 +107,7 @@ self.onmessage = (event: MessageEvent<LivestockReaderRequest>) => {
   const conditions = read ? readPanelConditions({ data, width, height }, read) : null;
   const portrait = read ? classifyPortrait({ data, width, height }, read) : null;
   const name = read ? readPanelName({ data, width, height }, read)?.text ?? null : null;
-  const response: LivestockReaderResponse = { id, read, conditions, portrait, name, elapsedMs: performance.now() - started, fromHint };
+  const sex = read ? readPanelSex({ data, width, height }, read) : null;
+  const response: LivestockReaderResponse = { id, read, conditions, portrait, name, sex, elapsedMs: performance.now() - started, fromHint };
   (self as unknown as Worker).postMessage(response);
 };

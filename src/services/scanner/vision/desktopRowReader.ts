@@ -378,8 +378,8 @@ function trimGlyph(mask: Uint8Array, width: number, height: number): BinaryGlyph
 
 /**
  * Whether the row is an animal's genes. The livestock panel is drawn like the planter's and
- * its badges are the same green and red, but they always read D L Y F H and a number. The
- * letter classifier only knows plant letters and would name each one's nearest look-alike, so
+ * its badges are the same green and red, but they read D Y F H and a number (D L Y F H
+ * before November 2026), and no plant gene is a D, an L or an F. The letter classifier only knows plant letters and would name each one's nearest look-alike, so
  * an animal with no grey badges would come out as a clone.
  */
 function isLivestockRow(glyphs: (BinaryGlyph | null)[]): boolean {
@@ -387,7 +387,8 @@ function isLivestockRow(glyphs: (BinaryGlyph | null)[]): boolean {
     const glyph = glyphs[slot];
     return !!glyph && classifyGlyph(glyph, 'DLFGHYWX')?.char === letter;
   };
-  return [reads(0, 'D'), reads(1, 'L'), reads(3, 'F')].filter(Boolean).length >= 2;
+  // F is third now, and was fourth when L came second.
+  return [reads(0, 'D'), reads(1, 'L'), reads(2, 'F') || reads(3, 'F')].filter(Boolean).length >= 2;
 }
 
 function unreadableSlot(index: number, color: BadgeColor, reject: DesktopSlotReject, inkShare = 0): DesktopSlotRead {

@@ -30,6 +30,7 @@ import {
   displayName
 } from '../../domain/livestock/animal.ts';
 import { estimateAnimalPrice } from '../../domain/livestock/pricing.ts';
+import { inferHerdGenotypes } from '../../domain/livestock/genotype.ts';
 import { LIVESTOCK_DATA_AS_OF } from '../../domain/livestock/livestockGenes.ts';
 import { AnimalPortrait, kindLabel } from './LivestockImages.tsx';
 import { SexIcon, SexQuickPick } from './SexIcon.tsx';
@@ -77,6 +78,7 @@ export const LivestockPage: React.FC = () => {
 
   const visible = useMemo(() => herd.filter((a) => filter === 'all' || a.species === filter), [herd, filter]);
   const selected = herd.find((a) => a.id === selectedId) ?? null;
+  const genotypes = useMemo(() => inferHerdGenotypes(herd), [herd]);
   const desktopScanning = scan.source === 'desktop' && (scan.status === 'scanning' || scan.status === 'starting');
   const counts = useMemo(
     () => ({ cattle: herd.filter((a) => a.species === 'cattle').length, sheep: herd.filter((a) => a.species === 'sheep').length }),
@@ -189,7 +191,8 @@ export const LivestockPage: React.FC = () => {
                 )}
                 {scan.liveConditions && (
                   <Typography variant="body2" sx={{ color: 'var(--gl-text-secondary)', fontFamily: 'monospace' }}>
-                    Age {scan.liveConditions.ageSeconds === null ? '?' : formatDuration(scan.liveConditions.ageSeconds)} · Overall{' '}
+                    Age {scan.liveConditions.ageSeconds === null ? '?' : formatDuration(scan.liveConditions.ageSeconds)} ·{' '}
+                    {scan.liveConditions.potential !== null && `Potential ${Math.round(scan.liveConditions.potential * 100)}% · `}Overall{' '}
                     {scan.liveConditions.overall === null ? '?' : `${Math.round(scan.liveConditions.overall * 100)}%`}
                   </Typography>
                 )}
@@ -207,8 +210,8 @@ export const LivestockPage: React.FC = () => {
         {!desktopScanning && (
           <Typography variant="caption" sx={{ display: 'block', mt: 1, color: 'var(--gl-text-muted)' }}>
             No calibration needed: the gene panel is found anywhere on screen. With Auto-detect, the panel's portrait sets the
-            species, and cow or bull for adult cattle. The game shows one portrait for both sexes of calves, lambs and sheep, so
-            set their sex on the animal (or pick a kind in "Add scans as").
+            species and the symbol beside its name sets the sex. If either is wrong, change it on the animal, or pick a kind in
+            "Add scans as".
           </Typography>
         )}
 
@@ -313,7 +316,7 @@ export const LivestockPage: React.FC = () => {
                     <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.25 }}>
                       <LivestockGenePanel rows={animal.rows} size="sm" />
                       <Typography variant="caption" sx={{ fontFamily: 'monospace', fontWeight: 800, color: 'var(--gl-text-secondary)', minWidth: 34, textAlign: 'right' }}>
-                        ~{estimateAnimalPrice(animal).price}
+                        ~{estimateAnimalPrice(animal, {}, genotypes.get(animal.id)).price}
                       </Typography>
                     </Box>
                   </Box>

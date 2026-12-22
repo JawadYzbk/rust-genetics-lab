@@ -1,5 +1,6 @@
 import { RasterImage } from '../scanner/scannerTypes.ts';
 import { LivestockPanelRead } from './livestockPanelReader.ts';
+import { panelHeader } from './panelConditions.ts';
 import { PORTRAIT_REFERENCES, PORTRAIT_SIZE, PortraitKind } from './portraitData.ts';
 
 export type { PortraitKind };
@@ -8,8 +9,7 @@ export type { PortraitKind };
  * Which animal the panel belongs to, from the portrait in its header.
  *
  * The header shows the game's art for the animal's kind: cow, bull, calf, sheep or lamb. It
- * sits at a fixed place relative to the gene badges (measured at UI scale 0.7 and 1.0:
- * centred 4.12 pitches left of the first badge and 1.86 above the row, 1.38 pitches across).
+ * sits at a fixed place relative to the gene badges; see `panelHeader`.
  * A small search around that spot absorbs capture scaling, and each reference is compared
  * only where it has the animal (its alpha), by correlation of brightness-normalised colour,
  * so the translucent panel and whatever shows through it do not count.
@@ -123,21 +123,18 @@ function sampleSquare(image: RasterImage, cx: number, cy: number, size: number):
   return out;
 }
 
-export const PORTRAIT_OFFSET = { dx: -4.12, dy: -1.86, size: 1.38 };
-
 export function classifyPortrait(image: RasterImage, read: LivestockPanelRead): PortraitMatch | null {
   if (read.bottom) return null; // The older two-row panel has no portrait.
   const refs = getReferences();
   const pitch = read.top.pitch;
-  const x1 = read.top.badges[0].cx;
-  const y = read.top.cy;
+  const { cy: y, portrait } = panelHeader(image, read);
   const best = new Map<PortraitKind, number>();
 
   for (const ds of [-0.08, 0, 0.08]) {
-    const size = (PORTRAIT_OFFSET.size + ds) * pitch;
+    const size = (portrait.size + ds) * pitch;
     for (const ox of [-0.1, 0, 0.1]) {
       for (const oy of [-0.1, 0, 0.1]) {
-        const crop = sampleSquare(image, x1 + (PORTRAIT_OFFSET.dx + ox) * pitch, y + (PORTRAIT_OFFSET.dy + oy) * pitch, size);
+        const crop = sampleSquare(image, portrait.cx + ox * pitch, y + oy * pitch, size);
         if (!crop) continue;
         for (const ref of refs) {
           const values = normalise(crop, ref.mask);

@@ -89,11 +89,11 @@ The 3D view loads only when it is shown, redraws only while something moves, and
 
 ## Livestock Genetics (Beta)
 
-Scan cows, bulls and sheep straight from the in-game panel; no calibration is needed. The scanner reads the genes, name, marker number, age and condition, detects the animal's kind from its portrait, and never adds the same animal twice. Animals can also come from a phone camera or be added by hand.
+Scan cows, bulls and sheep straight from the in-game panel; no calibration is needed. The scanner reads the genes, name, sex, marker number, age, potential and condition, detects the animal's kind from its portrait, and never adds the same animal twice. Animals can also come from a phone camera or be added by hand.
 
 - **Animal**: what each gene does at Bad, Ok and Good, and what the animal sells for.
 - **Pair suggestions**: the pairs worth breeding, with the expected newborn shown gene by gene, accounting for hidden gene copies and inbreeding.
-- **Rules**: taming and trust, gene effects, inbreeding, dung and biofuel, and selling.
+- **Rules**: ownership and trust, gene effects, inbreeding, potential, dung and biofuel, and selling.
 
 ![Livestock Genetics tab with scanning options, the herd and the animal panel](docs/images/livestock.png)
 

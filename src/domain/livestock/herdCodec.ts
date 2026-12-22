@@ -1,4 +1,4 @@
-import { GENE_LEVELS, GeneLevel } from './livestockGenes.ts';
+import { GENE_LEVELS, GeneLevel, LIVESTOCK_GENES, withoutLongevity } from './livestockGenes.ts';
 import {
   LivestockAnimal,
   LivestockGeneRow,
@@ -18,8 +18,11 @@ const SEXES: LivestockSex[] = ['male', 'female', 'unknown'];
 const MARKERS: MarkerColor[] = ['pink', 'blue', 'purple', 'teal', 'lime', 'red', 'green', 'grey', 'unknown'];
 
 function sanitizeRow(raw: any): LivestockGeneRow | null {
-  if (!raw || !Array.isArray(raw.levels) || raw.levels.length !== 5) return null;
-  const levels = raw.levels.map((level: unknown) =>
+  if (!raw || !Array.isArray(raw.levels)) return null;
+  // Herds saved or exported before November 2026 have the old fifth gene.
+  const current = withoutLongevity(raw.levels as unknown[]);
+  if (current.length !== LIVESTOCK_GENES.length) return null;
+  const levels = current.map((level: unknown) =>
     (GENE_LEVELS as readonly string[]).includes(level as string) ? (level as GeneLevel) : null
   );
   const value = raw.marker?.value;
@@ -36,7 +39,9 @@ function sanitizeObserved(raw: any): LivestockAnimal['observed'] {
   if (!raw || typeof raw !== 'object' || !Number.isFinite(raw.at)) return undefined;
   const age = Number.isFinite(raw.ageSeconds) && raw.ageSeconds >= 0 ? raw.ageSeconds : null;
   const overall = Number.isFinite(raw.overall) && raw.overall >= 0 && raw.overall <= 1 ? raw.overall : null;
-  return age === null && overall === null ? undefined : { ageSeconds: age, overall, at: raw.at };
+  const potential = Number.isFinite(raw.potential) && raw.potential >= 0 && raw.potential <= 1 ? raw.potential : null;
+  if (age === null && overall === null && potential === null) return undefined;
+  return { ageSeconds: age, overall, potential, at: raw.at };
 }
 
 export function sanitizeAnimal(raw: any): LivestockAnimal | null {
@@ -78,5 +83,5 @@ export function sanitizeHerd(raw: unknown): LivestockAnimal[] {
 export const HERD_EXPORT_FORMAT = 'genetics-lab/livestock-herd';
 
 export function exportHerd(herd: LivestockAnimal[]): string {
-  return JSON.stringify({ format: HERD_EXPORT_FORMAT, version: 1, animals: herd }, null, 2);
+  return JSON.stringify({ format: HERD_EXPORT_FORMAT, version: 2, animals: herd }, null, 2);
 }

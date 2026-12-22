@@ -227,28 +227,28 @@ describe('badge colour classification', () => {
 
 describe('livestock panel reader (synthetic)', () => {
   it('reads an all-red panel with its markers', () => {
-    expect(codes({ top: 'rrrrrp', bottom: 'rrrrrb' })).toEqual(['rrrrr|0p', 'rrrrr|1b']);
+    expect(codes({ top: 'rrrrrp', bottom: 'rrrrrb' })).toEqual(['rrrr|0p', 'rrrr|1b']);
   });
 
   it('reads mixed green, red and neutral badges', () => {
-    expect(codes({ top: 'gnrgnp', bottom: 'rgnngb' })).toEqual(['gnrgn|0p', 'rgnng|1b']);
+    expect(codes({ top: 'gnrgnp', bottom: 'rgnngb' })).toEqual(['grgn|0p', 'rnng|1b']);
   });
 
   it('finds a row whose first badges are neutral and invisible to the colour pass', () => {
-    expect(codes({ top: 'nnggrp', bottom: 'nnrrgb' })).toEqual(['nnggr|0p', 'nnrrg|1b']);
+    expect(codes({ top: 'nnggrp', bottom: 'nnrrgb' })).toEqual(['nggr|0p', 'nrrg|1b']);
   });
 
   it('reads an all-neutral panel from the letters alone', () => {
-    expect(codes({ top: 'nnnnnp', bottom: 'nnnnnb', diameter: 26 })).toEqual(['nnnnn|0p', 'nnnnn|1b']);
+    expect(codes({ top: 'nnnnnp', bottom: 'nnnnnb', diameter: 26 })).toEqual(['nnnn|0p', 'nnnn|1b']);
   });
 
   for (const diameter of [12, 16, 24, 36]) {
     it(`reads the panel with ${diameter}px badges`, () => {
       const [top, bottom] = codes({ top: 'grgrgp', bottom: 'rgrgrb', diameter });
-      expect(top.slice(0, 5)).toBe('grgrg');
-      expect(bottom.slice(0, 5)).toBe('rgrgr');
-      expect(top[7]).toBe('p');
-      expect(bottom[7]).toBe('b');
+      expect(top.slice(0, 4)).toBe('ggrg');
+      expect(bottom.slice(0, 4)).toBe('rrgr');
+      expect(top[6]).toBe('p');
+      expect(bottom[6]).toBe('b');
     });
   }
 
@@ -262,8 +262,8 @@ describe('livestock panel reader (synthetic)', () => {
     });
     const read = readLivestockPanel(image, { readMarkerDigit });
     expect(read).not.toBeNull();
-    expect(encodeGeneRow(read!.rows[0])).toBe('ggrnr|0p');
-    expect(encodeGeneRow(read!.rows[1])).toBe('rnggn|1b');
+    expect(encodeGeneRow(read!.rows[0])).toBe('grnr|0p');
+    expect(encodeGeneRow(read!.rows[1])).toBe('rggn|1b');
     expect(read!.bounds.x0).toBeGreaterThan(140);
     expect(read!.bounds.x0).toBeLessThan(175);
   });
@@ -272,13 +272,13 @@ describe('livestock panel reader (synthetic)', () => {
     const read = readLivestockPanel(renderSingleRow('nrgng', [114, 90, 181]), { readMarkerDigit });
     expect(read).not.toBeNull();
     expect(read!.rows).toHaveLength(1);
-    expect(encodeGeneRow(read!.rows[0])).toBe('nrgng|1v');
+    expect(encodeGeneRow(read!.rows[0])).toBe('ngng|1v');
   });
 
   it('reads an all-neutral single row from its letters', () => {
     const read = readLivestockPanel(renderSingleRow('nnnnn', [93, 176, 162], 30));
     expect(read).not.toBeNull();
-    expect(encodeGeneRow(read!.rows[0]).slice(0, 5)).toBe('nnnnn');
+    expect(encodeGeneRow(read!.rows[0]).slice(0, 4)).toBe('nnnn');
     expect(read!.rows[0].marker.color).toBe('teal');
   });
 
@@ -316,7 +316,7 @@ describe('livestock panel reader (real capture)', () => {
     const read = readLivestockPanel(await loadFixture('livestock-winifred-ui07', 345, 68), { readMarkerDigit });
     expect(read).not.toBeNull();
     expect(read!.rows).toHaveLength(1);
-    expect(encodeGeneRow(read!.rows[0]).slice(0, 5)).toBe('ngngn');
+    expect(encodeGeneRow(read!.rows[0]).slice(0, 4)).toBe('nngn');
     expect(read!.rows[0].marker.color).toBe('blue');
   });
 
@@ -325,7 +325,7 @@ describe('livestock panel reader (real capture)', () => {
     const read = readLivestockPanel(await loadFixture('livestock-desiree-ui10', 495, 85), { readMarkerDigit });
     expect(read).not.toBeNull();
     expect(read!.rows).toHaveLength(1);
-    expect(encodeGeneRow(read!.rows[0]).slice(0, 5)).toBe('rrgnn');
+    expect(encodeGeneRow(read!.rows[0]).slice(0, 4)).toBe('rgnn');
     expect(read!.rows[0].marker.color).toBe('purple');
   });
 
@@ -333,7 +333,7 @@ describe('livestock panel reader (real capture)', () => {
     // Nelson: D green, L neutral, Y green, F neutral, H red, marker 4 on teal.
     const read = readLivestockPanel(await loadFixture('livestock-nelson-ui10', 492, 82), { readMarkerDigit });
     expect(read).not.toBeNull();
-    expect(encodeGeneRow(read!.rows[0]).slice(0, 5)).toBe('gngnr');
+    expect(encodeGeneRow(read!.rows[0]).slice(0, 4)).toBe('ggnr');
     expect(read!.rows[0].marker.color).toBe('teal');
   });
 
@@ -341,7 +341,7 @@ describe('livestock panel reader (real capture)', () => {
     // A cow's two-row panel, every gene red, pink "0" over blue "1". Badges ~15px across.
     const read = readLivestockPanel(await loadFixture('livestock-panel-cow', 250, 85), { readMarkerDigit });
     expect(read).not.toBeNull();
-    expect(read!.rows.map(encodeGeneRow)).toEqual(['rrrrr|0p', 'rrrrr|1b']);
+    expect(read!.rows.map(encodeGeneRow)).toEqual(['rrrr|0p', 'rrrr|1b']);
   });
 });
 

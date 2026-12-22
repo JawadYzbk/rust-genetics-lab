@@ -1,15 +1,15 @@
-import { BIOFUEL_SECONDS_PER_DUNG, GeneLevel, HARDINESS_FULL_CONDITION, INBRED_EFFECT, LIVESTOCK_BASE, geneMultiplier } from './livestockGenes.ts';
+import { BIOFUEL_SECONDS_PER_DUNG, GeneLevel, LIVESTOCK_BASE, LivestockGene, geneMultiplier } from './livestockGenes.ts';
 import { LivestockAnimal } from './animal.ts';
 import { currentCondition } from './pricing.ts';
 
 /**
  * What an animal's genes mean in play, from its expressed genes (the panel's row). Inbred
- * animals use the weaker inbred multipliers (every effect x0.7). Each entry is ready to show: the value for this
+ * animals use the weaker inbred multipliers. Each entry is ready to show: the value for this
  * animal and the Ok-gene baseline.
  */
 
 export interface AnimalStat {
-  gene: 'D' | 'L' | 'Y' | 'F' | 'H';
+  gene: LivestockGene;
   label: string;
   value: string;
   baseline: string;
@@ -48,20 +48,20 @@ function round1(value: number): string {
 }
 
 export function animalStats(animal: LivestockAnimal): AnimalStat[] {
-  const [d, l, y, f, h] = animal.rows[0].levels;
+  const [d, y, f, h] = animal.rows[0].levels;
   const inbred = animal.inbred;
   const B = LIVESTOCK_BASE;
   const isCattle = animal.species === 'cattle';
   const isMale = animal.sex === 'male';
   const isFemale = animal.sex === 'female';
-  const mult = (gene: 'D' | 'L' | 'Y' | 'F' | 'H', level: GeneLevel | null) => geneMultiplier(gene, level, inbred);
+  const mult = (gene: LivestockGene, level: GeneLevel | null) => geneMultiplier(gene, level, inbred);
   const stats: AnimalStat[] = [];
 
   if (isCattle) {
     stats.push({
       gene: 'Y',
       label: 'Milk per milking',
-      // Only Good yield doubles the milk (Bad only slows the regrow); inbred Good's 1.12 rounds to 1.
+      // Only Good yield doubles the milk (Bad only slows the regrow).
       value: String(Math.max(1, Math.round(B.milkPerGather * mult('Y', y)))),
       baseline: String(B.milkPerGather),
       level: y,
@@ -81,7 +81,7 @@ export function animalStats(animal: LivestockAnimal): AnimalStat[] {
     stats.push({
       gene: 'Y',
       label: 'Wool per full fleece',
-      // Whole wool only: an inbred Good sheep's 16 x 0.7 is 11.
+      // Whole wool only.
       value: String(Math.floor(B.woolPerFleece * mult('Y', y) + 1e-9)),
       baseline: String(B.woolPerFleece),
       level: y,
@@ -121,30 +121,24 @@ export function animalStats(animal: LivestockAnimal): AnimalStat[] {
     stats.push({
       gene: 'F',
       label: 'Twins chance',
-      value: percent((f ?? 'mid') === 'high' ? B.goodFertilityTwinChance * (inbred ? INBRED_EFFECT : 1) : 0),
+      value: percent((f ?? 'mid') === 'high' && !inbred ? B.goodFertilityTwinChance : 0),
       baseline: '0%',
       level: f,
       applies: true
     });
   }
 
-  stats.push({
-    gene: 'H',
-    label: 'Lowest need for full condition',
-    value: percent(HARDINESS_FULL_CONDITION[h ?? 'mid']),
-    baseline: percent(HARDINESS_FULL_CONDITION.mid),
-    level: h,
-    applies: true
-  });
-
-  stats.push({
-    gene: 'L',
-    label: inbred ? 'Adult lifespan (inbred)' : 'Adult lifespan',
-    value: formatDuration(B.lifespanHours * 3600 * mult('L', l)),
-    baseline: `${B.lifespanHours}h`,
-    level: l,
-    applies: true
-  });
+  const hardiness = mult('H', h);
+  const hardinessStats: Array<[string, (factor: number) => string]> = [
+    ['Food lasts (full to empty)', (k) => formatDuration(B.foodSeconds * k)],
+    ['Water lasts (full to empty)', (k) => formatDuration(B.waterSeconds * k)],
+    ['Pen floor for full room', (k) => `${round1(B.penFloorM2 / k)} m²`],
+    ['Pen floor that must be grass', (k) => percent(B.penGrassShare / k)],
+    ['Pen floor the sun must reach', (k) => percent(B.penSunShare / k)]
+  ];
+  for (const [label, show] of hardinessStats) {
+    stats.push({ gene: 'H', label, value: show(hardiness), baseline: show(1), level: h, applies: true });
+  }
 
   const dungInterval = B.dungIntervalSeconds / mult('D', d);
   const dungPerHour = 3600 / dungInterval;

@@ -55,7 +55,7 @@ export const PairSuggestionsPanel: React.FC<{
         Each animal carries <b>two copies</b> of every gene and shows the <b>better</b> one; a newborn gets one
         random copy from each parent. The panel hides the second copy, so it is estimated from the wild odds
         (Good 20%, Ok 50%, Bad 30%) and from parents you record. Record parents to sharpen the odds and to get
-        inbreeding warnings. A <b>god clone</b> carries all ten copies Good and always breeds true.
+        inbreeding warnings. A <b>god clone</b> carries all eight copies Good and always breeds true.
       </Alert>
 
       <Box sx={{ display: 'flex', gap: 1.5, flexWrap: 'wrap', alignItems: 'center' }}>

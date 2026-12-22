@@ -27,6 +27,7 @@ import {
   displayName,
   suggestAnimalName
 } from '../../domain/livestock/animal.ts';
+import { currentCondition, observedNow } from '../../domain/livestock/pricing.ts';
 import { LivestockGenePanel } from './LivestockGeneBadges.tsx';
 import { SexToggleIcon } from './SexIcon.tsx';
 
@@ -55,6 +56,7 @@ export const AnimalEditorDialog: React.FC<AnimalEditorDialogProps> = ({
   onDelete
 }) => {
   const [draft, setDraft] = useState<LivestockAnimal>(() => animal ?? createAnimal());
+  const current = currentCondition(draft);
   const [nameTouched, setNameTouched] = useState(false);
 
   useEffect(() => {
@@ -151,7 +153,7 @@ export const AnimalEditorDialog: React.FC<AnimalEditorDialogProps> = ({
               {draft.rows.map((row, i) => (
                 <TextField
                   key={i}
-                  label={i === 0 ? 'Marker number' : 'Second row marker'}
+                  label={i === 0 ? 'Marker number' : 'Recessive marker'}
                   size="small"
                   type="number"
                   value={row.marker.value ?? ''}
@@ -174,7 +176,7 @@ export const AnimalEditorDialog: React.FC<AnimalEditorDialogProps> = ({
                     }
                   />
                 }
-                label="Second row"
+                label="Recessive row"
               />
             </Box>
           </Box>
@@ -184,11 +186,11 @@ export const AnimalEditorDialog: React.FC<AnimalEditorDialogProps> = ({
               label="Age (hours)"
               size="small"
               type="number"
-              value={draft.observed?.ageSeconds === null || draft.observed?.ageSeconds === undefined ? '' : Math.round((draft.observed.ageSeconds / 3600) * 10) / 10}
+              value={current.ageSeconds === null ? '' : Math.round((current.ageSeconds / 3600) * 10) / 10}
               onChange={(e) => {
                 const hours = e.target.value === '' ? null : Math.max(0, Number(e.target.value));
                 patch({
-                  observed: { ageSeconds: hours === null || !Number.isFinite(hours) ? null : hours * 3600, overall: draft.observed?.overall ?? null, at: Date.now() }
+                  observed: { ...observedNow(draft), ageSeconds: hours === null || !Number.isFinite(hours) ? null : hours * 3600 }
                 });
               }}
               slotProps={{ htmlInput: { min: 0, step: 0.1 } }}
@@ -202,20 +204,34 @@ export const AnimalEditorDialog: React.FC<AnimalEditorDialogProps> = ({
               onChange={(e) => {
                 const pct = e.target.value === '' ? null : Math.min(100, Math.max(0, Number(e.target.value)));
                 patch({
-                  observed: { ageSeconds: draft.observed?.ageSeconds ?? null, overall: pct === null || !Number.isFinite(pct) ? null : pct / 100, at: Date.now() }
+                  observed: { ...observedNow(draft), overall: pct === null || !Number.isFinite(pct) ? null : pct / 100 }
                 });
               }}
               slotProps={{ htmlInput: { min: 0, max: 100 } }}
               sx={{ width: 170 }}
             />
+            <TextField
+              label="Potential %"
+              size="small"
+              type="number"
+              value={current.potential === null ? '' : Math.round(current.potential * 100)}
+              onChange={(e) => {
+                const pct = e.target.value === '' ? null : Math.min(100, Math.max(0, Number(e.target.value)));
+                patch({
+                  observed: { ...observedNow(draft), potential: pct === null || !Number.isFinite(pct) ? null : pct / 100 }
+                });
+              }}
+              slotProps={{ htmlInput: { min: 0, max: 100 } }}
+              sx={{ width: 140 }}
+            />
           </Box>
           <Typography variant="caption" sx={{ color: 'var(--gl-text-muted)', mt: -1 }}>
-            From the AGE and CONDITIONS rows of the panel. Scanning fills these in; age keeps counting from when it was entered.
+            From the AGE, POTENTIAL and OVERALL rows of the panel. Scanning fills these in; age keeps counting from when it was entered.
           </Typography>
 
           <FormControlLabel
             control={<Checkbox checked={draft.inbred} onChange={(e) => patch({ inbred: e.target.checked })} />}
-            label="Inbred (sells for less and lives shorter)"
+            label="Inbred (its genes act weaker, so it sells for less)"
           />
 
           <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' }, gap: 1.5 }}>

@@ -118,8 +118,8 @@ export function hidesBad(dist: GenotypeDist): number {
 export type HerdGenotypes = Map<string, GenotypeDist[]>;
 
 /**
- * Genotype estimates for a whole herd. Animals recorded with two rows of badges (the
- * earlier two-row panel showed both copies) are known exactly.
+ * Genotype estimates for a whole herd. A gene whose second copy is known too (from the
+ * panel's recessive row, or entered by hand) is known exactly.
  */
 export function inferHerdGenotypes(herd: LivestockAnimal[]): HerdGenotypes {
   const byId = new Map(herd.map((a) => [a.id, a]));
