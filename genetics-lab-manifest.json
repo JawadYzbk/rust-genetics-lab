@@ -1,11 +1,29 @@
 {
   "schema": 1,
   "name": "genetics-lab",
-  "version": "1.17.0",
-  "buildId": "14610803bb099bd4dce88dc087009ee32d5797913e32ec50d43735bd84bca7cb",
+  "version": "1.18.0",
+  "buildId": "fb9fcfbd0f0b9ae41e1427e3775396608d0fc18dd2147a79808278982ff60583",
   "minDesktopVersion": null,
-  "distRef": "dist-v1.17.0",
+  "distRef": "dist-v1.18.0",
   "changelog": [
+    {
+      "version": "1.18.0",
+      "date": "2026-12-22",
+      "sections": [
+        {
+          "title": "Features",
+          "items": [
+            "Read the new engine's gene panel, with no calibration"
+          ]
+        },
+        {
+          "title": "Bug Fixes",
+          "items": [
+            "Apply the tea rebalance values to the Advanced and Pure teas"
+          ]
+        }
+      ]
+    },
     {
       "version": "1.17.0",
       "date": "2026-10-13",
@@ -179,40 +197,28 @@
           ]
         }
       ]
-    },
-    {
-      "version": "1.7.0",
-      "date": "2026-10-12",
-      "sections": [
-        {
-          "title": "Features",
-          "items": [
-            "Correct every recipe and add the livestock-update pies and breads"
-          ]
-        }
-      ]
     }
   ],
-  "generatedAt": "2026-10-13T12:35:08.346Z",
+  "generatedAt": "2026-12-22T19:43:34.799Z",
   "files": [
     {
-      "path": "assets/DynamicGeneLocator-CvLIDirp.js",
-      "sha256": "48e994c8bd81165b1edcf7be24d8753b0379c5042a89b5634ee9f3bf026ce39f",
+      "path": "assets/DynamicGeneLocator-i_rMM2g8.js",
+      "sha256": "ca556f3038c97884c0cb1d6c5071e2dfd01cd552d1352c5d45d2c9c0346b4b61",
       "size": 12676
     },
     {
-      "path": "assets/LivestockPage-Df9kh4Ef.js",
-      "sha256": "b106393dece13a5b6c1110135c010657e94930782474e57da04a6d6be29a140d",
+      "path": "assets/LivestockPage-DvyC1OQ3.js",
+      "sha256": "b6170d9df2a6737e6b951b01cc7897921170c35b14d5de27fcc374be31709680",
       "size": 47029
     },
     {
-      "path": "assets/MobileCameraScanner-Bzj5e8rh.js",
-      "sha256": "e55f142da34dfe46cdf37195a7570bb90fa4fc91bbd1260147a1a8cf7255daab",
+      "path": "assets/MobileCameraScanner-DXpgVbO7.js",
+      "sha256": "ad4cfe2221d597a67cc2059ad199c015b3ebc4d8b04ddbf347f69b443cbbf016",
       "size": 15915
     },
     {
-      "path": "assets/Planter3DView-CDQkZRan.js",
-      "sha256": "4726a6558528edca1420523a8ab8f4f9f241fda3a790e77a44b20f17b2854c64",
+      "path": "assets/Planter3DView-B4q497cj.js",
+      "sha256": "36dc9298e1489d91ce77a6d83e402148aa8a346c7f31e75fa0438ea7868221e5",
       "size": 21963
     },
     {
@@ -221,8 +227,8 @@
       "size": 902
     },
     {
-      "path": "assets/cameraScannerService-nAWcL2Fd.js",
-      "sha256": "3efdc4841274d4a2bef739b2cb63b7b750dd1ef3a286610c48148763429cfec6",
+      "path": "assets/cameraScannerService-D9q0Lb5c.js",
+      "sha256": "53c8430693d1ab40c7dd0b86b14390644479f27de3cf506becc471fe52c6fbfc",
       "size": 20833
     },
     {
@@ -251,14 +257,14 @@
       "size": 58456
     },
     {
+      "path": "assets/index-DHnsSFXy.js",
+      "sha256": "73b1e7a59a2c90ef35c731c3b81aa8c8a0125f04976a8791c434f5e00a28995e",
+      "size": 554808
+    },
+    {
       "path": "assets/index-DObK7Mmk.css",
       "sha256": "57ee8fde9500fd58edcfcca3086ba633def0fb145d615817c0da9840c8433993",
       "size": 5316
-    },
-    {
-      "path": "assets/index-NEReMh-J.js",
-      "sha256": "9cb0a67483b157836d7f2ae35407534b6e6affa77198b73b1b5d20ad88d35dbd",
-      "size": 536028
     },
     {
       "path": "assets/livestockReader.worker-DmWaPnnL.js",
@@ -269,6 +275,11 @@
       "path": "assets/mixed-berry-1l6NPBL3.webp",
       "sha256": "6ecdd864ca6e01f7b685717c28d05fcb7bcf6b4882c0eeb4e393307d857eb11c",
       "size": 3310
+    },
+    {
+      "path": "assets/plantLocator.worker-6JlOYyXl.js",
+      "sha256": "d8c798ea76e0c6e107ca6cd33b12b9e16f86d732f8968fd431236155211d3ce3",
+      "size": 67521
     },
     {
       "path": "assets/solver.worker-tteNa4QZ.js",
@@ -947,7 +958,7 @@
     },
     {
       "path": "index.html",
-      "sha256": "fa98293c02e60c5d4276459db70f1cffde19ca8b8656cd78c1177d32194565e8",
+      "sha256": "0ea1c81fd170f9b2bd5b9c13f7bb39be145f4560dfb4f11f06452020aa3ffc88",
       "size": 4532
     },
     {
