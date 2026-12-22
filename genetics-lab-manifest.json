@@ -1,11 +1,23 @@
 {
   "schema": 1,
   "name": "genetics-lab",
-  "version": "1.18.0",
-  "buildId": "fb9fcfbd0f0b9ae41e1427e3775396608d0fc18dd2147a79808278982ff60583",
+  "version": "1.19.0",
+  "buildId": "2899f55669751648f42cc80c6651335d16fb59e6e19f3147ea91bb8611593654",
   "minDesktopVersion": null,
-  "distRef": "dist-v1.18.0",
+  "distRef": "dist-v1.19.0",
   "changelog": [
+    {
+      "version": "1.19.0",
+      "date": "2026-12-22",
+      "sections": [
+        {
+          "title": "Features",
+          "items": [
+            "Four-gene animals, potential and the new vendor prices"
+          ]
+        }
+      ]
+    },
     {
       "version": "1.18.0",
       "date": "2026-12-22",
@@ -185,41 +197,29 @@
           ]
         }
       ]
-    },
-    {
-      "version": "1.8.0",
-      "date": "2026-10-13",
-      "sections": [
-        {
-          "title": "Features",
-          "items": [
-            "Ship update manifests and show updates inside Genetics Lab"
-          ]
-        }
-      ]
     }
   ],
-  "generatedAt": "2026-12-22T19:43:34.799Z",
+  "generatedAt": "2026-12-22T20:57:26.343Z",
   "files": [
     {
-      "path": "assets/DynamicGeneLocator-i_rMM2g8.js",
-      "sha256": "ca556f3038c97884c0cb1d6c5071e2dfd01cd552d1352c5d45d2c9c0346b4b61",
+      "path": "assets/DynamicGeneLocator-JeVRGgW2.js",
+      "sha256": "8ecc8b80aa882b81a18ccda4e2c625d479501f27633c479ec7c7735523c12196",
       "size": 12676
     },
     {
-      "path": "assets/LivestockPage-DvyC1OQ3.js",
-      "sha256": "b6170d9df2a6737e6b951b01cc7897921170c35b14d5de27fcc374be31709680",
-      "size": 47029
+      "path": "assets/LivestockPage-CAWHWyRm.js",
+      "sha256": "1edd22b4896a6809db4e2406b9986890a080dbfed1b700c78216f524531b667b",
+      "size": 46299
     },
     {
-      "path": "assets/MobileCameraScanner-DXpgVbO7.js",
-      "sha256": "ad4cfe2221d597a67cc2059ad199c015b3ebc4d8b04ddbf347f69b443cbbf016",
-      "size": 15915
+      "path": "assets/MobileCameraScanner-BLvYa39a.js",
+      "sha256": "11734e9d92f0c9a2ab1d5f3ff61995ff75650362c727d965b79711760c925d86",
+      "size": 15916
     },
     {
-      "path": "assets/Planter3DView-B4q497cj.js",
-      "sha256": "36dc9298e1489d91ce77a6d83e402148aa8a346c7f31e75fa0438ea7868221e5",
-      "size": 21963
+      "path": "assets/Planter3DView-Cq31u8TO.js",
+      "sha256": "1e21051019da49725bcf3c757cfff0af842444cc3e2e2303b56505fcdcc7577d",
+      "size": 21969
     },
     {
       "path": "assets/cameraScannerConfig-Bwgt-29W.js",
@@ -227,9 +227,9 @@
       "size": 902
     },
     {
-      "path": "assets/cameraScannerService-D9q0Lb5c.js",
-      "sha256": "53c8430693d1ab40c7dd0b86b14390644479f27de3cf506becc471fe52c6fbfc",
-      "size": 20833
+      "path": "assets/cameraScannerService-CIilZr_y.js",
+      "sha256": "6a720b9e5f99ecba9552568fc62133261f46142657c47cf89c4f10106c1bfeab",
+      "size": 20834
     },
     {
       "path": "assets/draco_decoder-C32yEggz.wasm",
@@ -257,9 +257,9 @@
       "size": 58456
     },
     {
-      "path": "assets/index-DHnsSFXy.js",
-      "sha256": "73b1e7a59a2c90ef35c731c3b81aa8c8a0125f04976a8791c434f5e00a28995e",
-      "size": 554808
+      "path": "assets/index-B71qdg9M.js",
+      "sha256": "0135967d1d47ae62069a67d415eeaa709dae65269d792f7121d194f64138e6e8",
+      "size": 561627
     },
     {
       "path": "assets/index-DObK7Mmk.css",
@@ -267,9 +267,9 @@
       "size": 5316
     },
     {
-      "path": "assets/livestockReader.worker-DmWaPnnL.js",
-      "sha256": "43db52961bb9dd249a9b87e8b21f45371f503dd515f20245baf4d0c3a37bb56d",
-      "size": 79694
+      "path": "assets/livestockReader.worker-LzM_Hld1.js",
+      "sha256": "67a453a897b1e6993034214ec23a85d4576b9a9abd58f6478c5b80bf2f38351b",
+      "size": 82461
     },
     {
       "path": "assets/mixed-berry-1l6NPBL3.webp",
@@ -277,9 +277,9 @@
       "size": 3310
     },
     {
-      "path": "assets/plantLocator.worker-6JlOYyXl.js",
-      "sha256": "d8c798ea76e0c6e107ca6cd33b12b9e16f86d732f8968fd431236155211d3ce3",
-      "size": 67521
+      "path": "assets/plantLocator.worker-BLJleC0d.js",
+      "sha256": "9ffaff40a7517bf0c0d0b380b5db26bbfb85e86e936d89276a1b47d550477a08",
+      "size": 67531
     },
     {
       "path": "assets/solver.worker-tteNa4QZ.js",
@@ -958,7 +958,7 @@
     },
     {
       "path": "index.html",
-      "sha256": "0ea1c81fd170f9b2bd5b9c13f7bb39be145f4560dfb4f11f06452020aa3ffc88",
+      "sha256": "af96a3c5b73ffd7f41cd8898e7a4c814e167c43fa66690eab642c86ee8e90965",
       "size": 4532
     },
     {
