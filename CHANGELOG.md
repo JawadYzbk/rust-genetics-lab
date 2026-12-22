@@ -2,6 +2,19 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.18.0](https://github.com/JawadYzbk/rust-genetics-lab/releases/tag/v1.18.0) (2026-12-22)
+
+### 🚀 Features
+
+* feat(scanner): read the new engine's gene panel, with no calibration ([06d6f83](https://github.com/JawadYzbk/rust-genetics-lab/commit/06d6f838535a4a28bd72355f5c31cccbde54ad42))
+
+### 🐛 Bug Fixes
+
+* fix(recipes): apply the tea rebalance values to the Advanced and Pure teas ([d514983](https://github.com/JawadYzbk/rust-genetics-lab/commit/d51498342ff378267f6f1e5203395357d711bb0a))
+
+**Full Changelog**: https://github.com/JawadYzbk/rust-genetics-lab/compare/v1.17.0...v1.18.0
+All notable changes to this project will be documented in this file.
+
 ## [1.17.0](https://github.com/JawadYzbk/rust-genetics-lab/releases/tag/v1.17.0) (2026-10-13)
 
 ### 🚀 Features
