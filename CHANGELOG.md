@@ -2,6 +2,15 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.19.0](https://github.com/JawadYzbk/rust-genetics-lab/releases/tag/v1.19.0) (2026-12-22)
+
+### 🚀 Features
+
+* feat(livestock): four-gene animals, potential and the new vendor prices ([5272eb3](https://github.com/JawadYzbk/rust-genetics-lab/commit/5272eb358f52ee448844d7f0cbba85f4b8dc64ae))
+
+**Full Changelog**: https://github.com/JawadYzbk/rust-genetics-lab/compare/v1.18.0...v1.19.0
+All notable changes to this project will be documented in this file.
+
 ## [1.18.0](https://github.com/JawadYzbk/rust-genetics-lab/releases/tag/v1.18.0) (2026-12-22)
 
 ### 🚀 Features
